@@ -14,7 +14,24 @@ every cache failure in the same way. This document lists **features** (things yo
 can use to build value) in the rough order they arrived, and the features still
 to come. It is updated as the library evolves.
 
-**Status key:** ✅ = shipped (usable now) · ⚠️ = planned (not built yet)
+**Status key:** Shipped = usable now · Planned = not built yet · Open = a tracked bug or task
+
+## Issue Tracking
+
+| Key | Value |
+|-----|-------|
+| Tool | github |
+| Location | repo=Bytonomics/smartcache |
+| MCP server | none |
+
+Bugs and tasks are tracked as GitHub issues in Bytonomics/smartcache, created with `gh`.
+
+## Task Tracking
+
+| Scope | Tool | Location | Integration |
+| --- | --- | --- | --- |
+| local | claude-tasks | Claude Code session | native TaskCreate/TaskUpdate |
+| cloud | github | repo=Bytonomics/smartcache | gh |
 
 ---
 
@@ -30,135 +47,145 @@ The rules used to decide what to accept next.
 
 ---
 
-The tables below are the index: each feature name links to its full description
-in [Feature details](#feature-details).
+Each `## Epic:` section below is the index for one group of features. Each feature
+title links to its full description in [Feature details](#feature-details).
 
-## Shipped
+## Epic: Read-through cache — M1
 
-### Milestone 1: Read-through cache (Aug 18, 2026)
+Shipped Aug 18, 2026. The starting point: a typed cache you read *through* to your own data source.
 
-The starting point: a typed cache you read *through* to your own data source.
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| M1.1 | **[Type-safe cache](#type-safe-cache)** | Any value type, no casts. | Shipped | — |
+| M1.2 | **[Read-through reads](#read-through-reads)** | A miss loads, then serves from cache. | Shipped | — |
+| M1.3 | **[Bring-your-own backend](#bring-your-own-backend)** | In-memory, Redis, or your own. | Shipped | — |
+| M1.4 | **[Pluggable serialization](#pluggable-serialization)** | JSON default; swappable. | Shipped | — |
+| M1.5 | **[Per-cache key namespacing](#per-cache-key-namespacing)** | No key collisions across caches. | Shipped | — |
+| M1.6 | **[Required expiry backstop](#required-expiry-backstop)** | Bounded lifetime; opt-in infinite. | Shipped | — |
+| M1.7 | **[Optional negative caching](#optional-negative-caching)** | Remember "not found" briefly. | Shipped | — |
+| M1.8 | **[Cache-stampede protection](#cache-stampede-protection)** | One load for a herd of misses. | Shipped | — |
+| M1.9 | **[Result reporting](#result-reporting)** | How each read, write or delete was served. | Shipped | — |
+| M1.10 | **[Delete-on-write invalidation](#delete-on-write-invalidation)** | Evict so the next read reloads. | Shipped | — |
+| M1.11 | **[Runnable examples](#runnable-examples)** | End-to-end demos, both backends. | Shipped | — |
 
-| Feature | Status | In short |
-|---|---|---|
-| [Type-safe cache](#type-safe-cache) | ✅ | Any value type, no casts. |
-| [Read-through reads](#read-through-reads) | ✅ | A miss loads, then serves from cache. |
-| [Bring-your-own backend](#bring-your-own-backend) | ✅ | In-memory, Redis, or your own. |
-| [Pluggable serialization](#pluggable-serialization) | ✅ | JSON default; swappable. |
-| [Per-cache key namespacing](#per-cache-key-namespacing) | ✅ | No key collisions across caches. |
-| [Required expiry backstop](#required-expiry-backstop) | ✅ | Bounded lifetime; opt-in infinite. |
-| [Optional negative caching](#optional-negative-caching) | ✅ | Remember "not found" briefly. |
-| [Cache-stampede protection](#cache-stampede-protection) | ✅ | One load for a herd of misses. |
-| [Result reporting](#result-reporting) | ✅ | How each read, write or delete was served. |
-| [Delete-on-write invalidation](#delete-on-write-invalidation) | ✅ | Evict so the next read reloads. |
-| [Runnable examples](#runnable-examples) | ✅ | End-to-end demos, both backends. |
+## Epic: Database-first writes — M2
 
-### Milestone 2: Database-first writes (Aug 18, 2026)
+Shipped Aug 18, 2026. Writes persist through your database first, then update the cache.
 
-Writes persist through your database first, then update the cache.
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| M2.1 | **[Database-first writes](#database-first-writes)** | Persist via your writer, then cache. | Shipped | — |
+| M2.2 | **[Direct cache warming](#direct-cache-warming)** | Cache a value you already hold. | Shipped | — |
 
-| Feature | Status | In short |
-|---|---|---|
-| [Database-first writes](#database-first-writes) | ✅ | Persist via your writer, then cache. |
-| [Direct cache warming](#direct-cache-warming) | ✅ | Cache a value you already hold. |
+## Epic: Advanced cache — M3
 
-### Milestone 3: Advanced cache (Aug 19, 2026)
+Shipped Aug 19, 2026. smartcache became a central caching layer for many entity types at once.
 
-smartcache became a central caching layer for many entity types at once.
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| M3.1 | **[Central cache manager with named caches](#central-cache-manager-with-named-caches)** | Shared defaults, per-entity overrides. | Shipped | — |
+| M3.2 | **[Batch read-through](#batch-read-through)** | Many keys, one load for the misses. | Shipped | — |
+| M3.3 | **[Anti-synchronized-expiry (TTL jitter)](#anti-synchronized-expiry-ttl-jitter)** | Spread expiry to avoid mass stampede. | Shipped | — |
+| M3.4 | **[Built-in metrics export](#built-in-metrics-export)** | Per-cache OpenTelemetry metrics. | Shipped | — |
 
-| Feature | Status | In short |
-|---|---|---|
-| [Central cache manager with named caches](#central-cache-manager-with-named-caches) | ✅ | Shared defaults, per-entity overrides. |
-| [Batch read-through](#batch-read-through) | ✅ | Many keys, one load for the misses. |
-| [Anti-synchronized-expiry (TTL jitter)](#anti-synchronized-expiry-ttl-jitter) | ✅ | Spread expiry to avoid mass stampede. |
-| [Built-in metrics export](#built-in-metrics-export) | ✅ | Per-cache OpenTelemetry metrics. |
+## Epic: Prefix eviction — M4
 
-### Milestone 4: Prefix eviction
+Shipped. Bulk delete by a shared key prefix.
 
-Bulk delete by a shared key prefix.
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| M4.1 | **[Bulk delete by key prefix](#bulk-delete-by-key-prefix)** | Evict every entry whose key starts with a prefix. | Shipped | — |
 
-| Feature | Status | In short |
-|---|---|---|
-| [Bulk delete by key prefix](#bulk-delete-by-key-prefix) | ✅ | Evict every entry whose key starts with a prefix. |
+## Epic: Delete callbacks — M5
 
-### Milestone 5: Delete callbacks
+Shipped. Run your delete, then evict, in one call.
 
-Run your delete, then evict, in one call.
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| M5.1 | **[Delete callbacks](#delete-callbacks)** | Delete via your deleter, then evict. | Shipped | — |
 
-| Feature | Status | In short |
-|---|---|---|
-| [Delete callbacks](#delete-callbacks) | ✅ | Delete via your deleter, then evict. |
+## Epic: Alias groups — M6
 
-### Milestone 6: Alias groups
+Shipped. One value, many lookup keys, kept consistent for you.
 
-One value, many lookup keys, kept consistent for you.
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| M6.1 | **[Alias-based multi-key caching](#alias-based-multi-key-caching)** | One value, many lookup keys; delete by any cascades to all. | Shipped | — |
 
-| Feature | Status | In short |
-|---|---|---|
-| [Alias-based multi-key caching](#alias-based-multi-key-caching) | ✅ | One value, many lookup keys; delete by any cascades to all. |
+## Epic: One failure rule and explicit errors — M7
 
-### Milestone 7: One failure rule and explicit errors
+Shipped. Every method reports a failure in the same way, and bad arguments are named.
 
-Every method reports a failure in the same way, and bad arguments are named.
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| M7.1 | **[Database first, one failure rule](#database-first-one-failure-rule)** | Your callback runs first; a cache failure is tagged `ErrCacheFailed`. | Shipped | — |
+| M7.2 | **[Explicit argument errors](#explicit-argument-errors)** | A nil value, a nil callback and a bad key prefix each get a clear error. | Shipped | — |
+| M7.3 | **[Refused SCAN is reported clearly](#refused-scan-is-reported-clearly)** | A Redis that refuses `SCAN` returns `ErrPrefixEvictNotSupported`. | Shipped | — |
 
-| Feature | Status | In short |
-|---|---|---|
-| [Database first, one failure rule](#database-first-one-failure-rule) | ✅ | Your callback runs first; a cache failure is tagged `ErrCacheFailed`. |
-| [Explicit argument errors](#explicit-argument-errors) | ✅ | A nil value, a nil callback and a bad key prefix each get a clear error. |
-| [Refused SCAN is reported clearly](#refused-scan-is-reported-clearly) | ✅ | A Redis that refuses `SCAN` returns `ErrPrefixEvictNotSupported`. |
+## Epic: Planned writes — P1
 
----
+Planned. Not built yet.
 
-## Planned
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| P1.1 | **[Write-through caching](#write-through-caching)** | Update the cache first, then your database, with rollback. | Planned | — |
 
-### Writes
+## Epic: Planned freshness and availability — P2
 
-| Feature | Status | In short |
-|---|---|---|
-| [Write-through caching](#write-through-caching) | ⚠️ | Update the cache first, then your database, with rollback. |
+Planned. Not built yet.
 
-### Freshness & availability
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| P2.1 | **[Serve-stale-while-refreshing](#serve-stale-while-refreshing)** | Serve stale, refresh in background. | Planned | — |
+| P2.2 | **[Refresh-before-expiry](#refresh-before-expiry)** | Refresh hot keys before they expire. | Planned | — |
 
-| Feature | Status | In short |
-|---|---|---|
-| [Serve-stale-while-refreshing](#serve-stale-while-refreshing) | ⚠️ | Serve stale, refresh in background. |
-| [Refresh-before-expiry](#refresh-before-expiry) | ⚠️ | Refresh hot keys before they expire. |
+## Epic: Planned scale-out — P3
 
-### Scale-out
+Planned. Not built yet.
 
-| Feature | Status | In short |
-|---|---|---|
-| [Cross-instance stampede protection](#cross-instance-stampede-protection) | ⚠️ | One reload across the whole fleet. |
-| [Two-level caching](#two-level-caching) | ⚠️ | In-process layer over the shared cache. |
-| [Bulk invalidation by group](#bulk-invalidation-by-group) | ⚠️ | Evict a whole family in one call. |
-| [Bloom-filter alias routing](#bloom-filter-alias-routing) | ⚠️ | Skip the Lua path for provably-non-aliased keys. |
-| [Batch stampede protection](#batch-stampede-protection) | ⚠️ | Dedupe overlapping batch loads. |
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| P3.1 | **[Cross-instance stampede protection](#cross-instance-stampede-protection)** | One reload across the whole fleet. | Planned | — |
+| P3.2 | **[Two-level caching](#two-level-caching)** | In-process layer over the shared cache. | Planned | — |
+| P3.3 | **[Bulk invalidation by group](#bulk-invalidation-by-group)** | Evict a whole family in one call. | Planned | — |
+| P3.4 | **[Bloom-filter alias routing](#bloom-filter-alias-routing)** | Skip the Lua path for provably-non-aliased keys. | Planned | — |
+| P3.5 | **[Batch stampede protection](#batch-stampede-protection)** | Dedupe overlapping batch loads. | Planned | — |
 
-### Store & operations
+## Epic: Planned store and operations — P4
 
-| Feature | Status | In short |
-|---|---|---|
-| [Size-bounded in-memory cache](#size-bounded-in-memory-cache) | ⚠️ | Memory ceiling with LRU eviction. |
-| [Backend health-gating](#backend-health-gating) | ⚠️ | Bypass an unhealthy backend. |
-| [Cache warming](#cache-warming) | ⚠️ | Preload hot keys at start-up. |
+Planned. Not built yet.
 
-### Telemetry
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| P4.1 | **[Size-bounded in-memory cache](#size-bounded-in-memory-cache)** | Memory ceiling with LRU eviction. | Planned | — |
+| P4.2 | **[Backend health-gating](#backend-health-gating)** | Bypass an unhealthy backend. | Planned | — |
+| P4.3 | **[Cache warming](#cache-warming)** | Preload hot keys at start-up. | Planned | — |
 
-| Feature | Status | In short |
-|---|---|---|
-| [More metrics outputs](#more-metrics-outputs) | ⚠️ | Pull endpoint + trace links. |
+## Epic: Planned telemetry — P5
 
----
+Planned. Not built yet.
 
-## Available today with no new code
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| P5.1 | **[More metrics outputs](#more-metrics-outputs)** | Pull endpoint + trace links. | Planned | — |
 
-These deliver value now through the existing plug-in points. You write a small adapter, not a change to smartcache.
+## Epic: Available today with no new code — A1
 
-| Feature | Status | In short |
-|---|---|---|
-| [Compressed cached values](#compressed-cached-values) | ✅ | Shrink large entries. |
-| [Encrypted-at-rest cached values](#encrypted-at-rest-cached-values) | ✅ | Protect sensitive entries. |
-| [Any other storage backend](#any-other-storage-backend) | ✅ | LRU, managed cache, or fake. |
+Shipped. These deliver value now through the existing plug-in points. You write a small adapter, not a change to smartcache.
+
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| A1.1 | **[Compressed cached values](#compressed-cached-values)** | Shrink large entries. | Shipped | — |
+| A1.2 | **[Encrypted-at-rest cached values](#encrypted-at-rest-cached-values)** | Protect sensitive entries. | Shipped | — |
+| A1.3 | **[Any other storage backend](#any-other-storage-backend)** | LRU, managed cache, or fake. | Shipped | — |
+
+## Epic: Stability — STAB
+
+Bugs and tasks that make existing behaviour more reliable. The GitHub issues have no parent epic issue.
+
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| #2 | **Singleflight can run the loader twice** | A caller that joins after the flight ended reloads; one test can fail. | Open | [#2](https://github.com/Bytonomics/smartcache/issues/2) Bug |
 
 ---
 
