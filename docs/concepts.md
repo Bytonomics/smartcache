@@ -178,7 +178,8 @@ So a TTL bounds how stale a value can get.
 A required TTL means no value is cached forever by accident.
 
 You can opt out per cache with `EntityOptions.AllowInfinite` set to true.
-Then a TTL of zero or less means the entry never expires.
+Then a TTL of zero means the entry never expires.
+A negative TTL goes to the store as is. `redisstore` reads `-1` as `KEEPTTL`, which keeps the current expiry of an existing key. See [stores.md](stores.md).
 When `AllowInfinite` is true, jitter is not applied to the positive TTL.
 
 ## TTL jitter

@@ -66,7 +66,7 @@ All are package-level `error` values in `smartcache`, except the last row.
 | Name | Returned by | Meaning | Matches `ErrCacheFailed` |
 |---|---|---|---|
 | `ErrStoreMiss` | Store `Get` and alias lookups. Never a `Cache[T]` method | Store key is absent. Handled internally as a miss | No |
-| `ErrNotFound` | `GetByKey`, `GetByAlias` | Loader reported "does not exist". Cached when negative caching is on | No |
+| `ErrNotFound` | `GetByKey`, `GetByAlias` | Loader reported "does not exist". `GetByKey` caches it when negative caching is on. `GetByAlias` never caches it | No |
 | `ErrInvalidTTL` | `Register`, `RegisterAliasGroup` | Resolved TTL is 0 or less and `AllowInfinite` is false | No |
 | `ErrPointerType` | `Register`, `RegisterAliasGroup` (panic value) | `T` is a pointer type | No |
 | `ErrNilValue` | `GetByKey`, `GetManyByKey`, `GetByAlias`, `Put`, `PutByKey`, `PutAliased`, `Set`, `SetByKey`, `SetAliased`, `Evict`, `Delete` | A callback returned a nil value, or you passed nil. Nothing is cached | No |

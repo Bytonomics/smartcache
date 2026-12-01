@@ -1,8 +1,8 @@
 # Features
 
 - TTL: positive and required (`TTL`, `WithDefaultTTL`), else `ErrInvalidTTL`. `AllowInfinite` opts out.
-- Jitter: expiry cut by a random fraction in [0, 1). `JitterFraction`.
-- Negative caching: `NegativeTTL` > 0 remembers `ErrNotFound`; reads return `NegativeHit`.
+- Jitter: cuts up to `JitterFraction` of the TTL.
+- Negative caching: `NegativeTTL` > 0 caches `ErrNotFound` for `GetByKey`; reads return `NegativeHit`.
 - Singleflight: concurrent misses share one load. `DisableSingleflight`.
 - `GetManyByKey`: one `loadMissing` call for all misses.
 - Prefix eviction: `EvictByKeyPrefix`, `DeleteByKeyPrefix`. Literal, non-empty, no `*`. Redis uses SCAN, else `ErrPrefixEvictNotSupported`.

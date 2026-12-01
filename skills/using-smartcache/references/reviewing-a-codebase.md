@@ -6,7 +6,7 @@ List each `Register` and call site. Check:
 - Eviction before the database write, or missing on a write path.
 - No TTL; a loader returning `(nil, nil)`.
 - An alias type without `CacheUniqueKey`.
-- `memstore` in production; prefix eviction without SCAN rights.
+- `memstore` in production (unread expired entries stay); prefix eviction without SCAN rights.
 
 Report `file:line` with a one-line fix. Edit only when asked.
 

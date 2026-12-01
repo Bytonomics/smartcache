@@ -28,7 +28,7 @@ type CacheStore interface {
 Each method has a contract.
 
 - `Get` returns the stored bytes. It returns `smartcache.ErrStoreMiss` when the key is absent or expired. Any other error counts as a cache failure.
-- `Set` stores `val` under `key`. A `ttl` of zero or less means no expiry.
+- `Set` stores `val` under `key`. A `ttl` above zero expires the key after `ttl`. A `ttl` of zero means no expiry. A negative `ttl` is up to the store. `memstore` treats it as no expiry. `redisstore` sends `-1` as `KEEPTTL`, which keeps the current expiry of an existing key, and sends any other negative value with no expiry option.
 - `Delete` removes `key`. Deleting an absent key is not an error.
 - `Exists` reports whether `key` is present and not expired.
 
@@ -51,7 +51,7 @@ You do not configure anything.
 
 | Interface | Extra method | What it enables | Without it |
 |---|---|---|---|
-| `BatchCacheStore` | `GetMany` | `GetManyByKey` reads all keys in one round trip | `GetManyByKey` reads one key at a time |
+| `BatchCacheStore` | `GetMany` | `GetManyByKey` on a plain cache reads all keys in one round trip. An alias-group cache always reads one key at a time | `GetManyByKey` reads one key at a time |
 | `PrefixCacheStore` | `DeleteByPrefix` | `EvictByKeyPrefix` and `DeleteByKeyPrefix` on plain caches | These methods report `ErrPrefixEvictNotSupported` |
 | `AliasCacheStore` | `AliasGroup` | `RegisterAliasGroup` | `RegisterAliasGroup` panics with `ErrAliasingNotSupported` |
 | `PrefixAliasOps` | `EvictByPrimaryPrefix` | `EvictByKeyPrefix` and `DeleteByKeyPrefix` on alias-group caches | These methods report `ErrPrefixEvictNotSupported` |
@@ -488,7 +488,7 @@ func (a adapter) Get(_ context.Context, key string) ([]byte, error) {
 	return v, nil
 }
 
-// Set stores val under key. A ttl of zero or less means no expiry.
+// Set stores val under key. A ttl of zero means no expiry. A negative ttl is up to the store.
 func (a adapter) Set(_ context.Context, key string, val []byte, ttl time.Duration) error {
 	a.c.Set(key, val, ttl)
 	return nil
