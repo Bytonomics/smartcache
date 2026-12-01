@@ -1,4 +1,7 @@
 // Package redisstore provides a go-redis-backed smartcache.CacheStore.
+//
+// New requires a connection that also implements KeyScanner. A raw *redis.Client does not, so wrap it
+// (embed the client and add ScanKeys through ScanAll). New panics with ErrKeyScannerRequired otherwise.
 package redisstore
 
 import (
@@ -11,9 +14,13 @@ import (
 	"github.com/Bytonomics/smartcache"
 )
 
-// RedisConn is the minimal slice of the go-redis client API that redisstore uses.
-// *redis.Client satisfies it, so callers pass their existing client without the
-// store depending on the full client surface. It is also trivially fakeable in tests.
+// ErrKeyScannerRequired is the value New panics with when its connection does not implement KeyScanner.
+// It is a wiring error, not a runtime condition: prefix eviction could never run on such a store.
+var ErrKeyScannerRequired = errors.New("redisstore: conn must implement KeyScanner (ScanKeys)")
+
+// RedisConn is the minimal slice of the go-redis client API that redisstore uses. It is also trivially
+// fakeable in tests. A raw *redis.Client does not satisfy New's requirement; wrap it so it also implements
+// KeyScanner.
 type RedisConn interface {
 	Get(ctx context.Context, key string) *redis.StringCmd
 	Set(ctx context.Context, key string, value any, ttl time.Duration) *redis.StatusCmd
@@ -25,9 +32,11 @@ type RedisConn interface {
 	Eval(ctx context.Context, script string, keys []string, args ...any) *redis.Cmd
 }
 
-// store is a go-redis-backed smartcache.CacheStore.
+// store is a go-redis-backed smartcache.CacheStore with prefix eviction. Its scanner is never nil, because
+// New panics for a connection that cannot scan.
 type store struct {
-	conn RedisConn
+	conn    RedisConn
+	scanner KeyScanner
 }
 
 var (
@@ -37,18 +46,26 @@ var (
 	_ smartcache.PrefixCacheStore = (*store)(nil)
 )
 
-// New returns a smartcache.CacheStore backed by conn.
+// New returns a smartcache.CacheStore backed by conn. conn must implement KeyScanner, because prefix
+// eviction needs it. New panics with ErrKeyScannerRequired when conn does not implement KeyScanner, and
+// when conn is nil. Without a scanner, prefix eviction would be impossible: that is a wiring bug, not a
+// runtime condition, so it fails at construction.
 func New(conn RedisConn) smartcache.CacheStore {
-	return &store{conn: conn}
+	sc, ok := conn.(KeyScanner)
+	if !ok {
+		panic(ErrKeyScannerRequired)
+	}
+	return &store{conn: conn, scanner: sc}
 }
 
-// AliasGroup returns the alias strategy for the given namespace + slot mode: colocatedOps for
-// AliasColocated (single-slot atomic Lua) or shardedOps for AliasSharded (distributed, read-repair).
+// AliasGroup returns the alias strategy for the namespace and slot mode: colocatedOps for AliasColocated
+// (single-slot atomic Lua) or shardedOps for AliasSharded (distributed, read-repair). Both implement
+// smartcache.PrefixAliasOps.
 func (s *store) AliasGroup(ns string, mode smartcache.AliasMode) smartcache.AliasOps {
 	if mode == smartcache.AliasSharded {
-		return &shardedOps{conn: s.conn, ns: ns}
+		return &shardedOps{conn: s.conn, ns: ns, scanner: s.scanner}
 	}
-	return &colocatedOps{conn: s.conn, ns: ns}
+	return &colocatedOps{conn: s.conn, ns: ns, scanner: s.scanner}
 }
 
 func (s *store) Get(ctx context.Context, key string) ([]byte, error) {
@@ -105,17 +122,12 @@ func (s *store) GetMany(ctx context.Context, keys []string) (map[string][]byte, 
 
 // DeleteByPrefix removes every key that starts with the literal keyPrefix. It finds the keys with
 // SCAN and deletes them one DEL per key, so Redis Cluster never receives a cross-slot command. It
-// returns the number of keys deleted. A connection that does not implement KeyScanner yields
-// smartcache.ErrPrefixEvictNotSupported. A failed DEL does not stop the sweep: the remaining keys
+// returns the number of keys deleted. A failed DEL does not stop the sweep: the remaining keys
 // are still deleted, and the joined errors are returned together with the count.
 func (s *store) DeleteByPrefix(ctx context.Context, keyPrefix string) (int64, error) {
-	sc, ok := s.conn.(KeyScanner)
-	if !ok {
-		return 0, smartcache.ErrPrefixEvictNotSupported
-	}
 	var deleted int64
 	var errs []error
-	scanErr := sc.ScanKeys(ctx, globLiteral(keyPrefix)+"*", func(keys []string) error {
+	scanErr := s.scanner.ScanKeys(ctx, globLiteral(keyPrefix)+"*", func(keys []string) error {
 		for _, k := range keys {
 			n, err := s.conn.Del(ctx, k).Result()
 			if err != nil {

@@ -4,56 +4,41 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"time"
 )
-
-// setValue writes a value for a primary key. Alias-group caches route through the AliasOps handle
-// (PutValue refreshes the record's group TTL); normal caches do a plain store Set.
-func (c *Cache[T]) setValue(ctx context.Context, key string, b []byte, ttl time.Duration) error {
-	if c.isAliasGroup {
-		return c.aliasOps.PutValue(ctx, key, b, ttl)
-	}
-	return c.store.Set(ctx, c.fullKey(key), b, ttl)
-}
-
-// deleteValue deletes a value for a primary key. Alias-group caches cascade via EvictByPrimary;
-// normal caches do a plain store Delete.
-func (c *Cache[T]) deleteValue(ctx context.Context, key string) error {
-	if c.isAliasGroup {
-		return c.aliasOps.EvictByPrimary(ctx, key)
-	}
-	return c.store.Delete(ctx, c.fullKey(key))
-}
 
 // GetByAlias reads a value by one of its alias keys (read-through: on a miss it runs loader, reads
 // the value's CacheUniqueKey, and rebuilds the group). Only valid on an alias-group cache.
 func (c *Cache[T]) GetByAlias(ctx context.Context, alias AliasRef, loader Loader[T]) (*T, Outcome, error) {
 	if !c.isAliasGroup {
-		return nil, Hit, ErrNotAliasGroup
+		return nil, Hit, c.resolve(ErrNotAliasGroup, nil)
 	}
-	raw, getErr := c.aliasOps.GetByAlias(ctx, alias)
-	if getErr == nil {
+	// A read or decode failure is a cache failure. The loader still runs, and the failure is reported at the end.
+	raw, found, readErr := c.readAliasRaw(ctx, alias)
+	localErr := readErr
+	if found {
 		if bytes.Equal(raw, negativeMarker) {
 			c.metrics.recordOutcome(ctx, NegativeHit)
-			return nil, NegativeHit, ErrNotFound
+			return nil, NegativeHit, c.resolve(ErrNotFound, nil)
 		}
 		var v T
-		if uErr := c.codec.Unmarshal(raw, &v); uErr == nil {
+		decErr := c.decodeRaw(raw, &v)
+		if decErr == nil {
 			c.metrics.recordOutcome(ctx, Hit)
-			return &v, Hit, nil
+			return &v, Hit, c.resolve(nil, nil)
 		}
+		localErr = decErr
 	}
 	type loadResult struct {
 		val       *T
 		populated bool
+		cacheErr  error
 	}
 	doLoad := func() (any, error) {
-		start := time.Now()
-		val, lerr := loader(ctx)
-		c.metrics.recordLoadLatencySeconds(ctx, time.Since(start).Seconds())
+		val, lerr := c.runLoader(ctx, loader)
 		switch {
 		case errors.Is(lerr, ErrNotFound):
-			return nil, ErrNotFound
+			// The callback's own not-found error is returned, so the caller gets the database answer unchanged.
+			return nil, lerr
 		case lerr != nil:
 			c.metrics.recordLoadError(ctx)
 			return nil, lerr
@@ -62,18 +47,18 @@ func (c *Cache[T]) GetByAlias(ctx context.Context, alias AliasRef, loader Loader
 		}
 		pkd, ok := any(val).(UniqueKeyed)
 		if !ok {
-			return &loadResult{val: val}, nil
+			return &loadResult{val: val, cacheErr: cacheFailure("key", ErrNotUniqueKeyed)}, nil
 		}
 		primary := pkd.CacheUniqueKey()
 		if primary == "" {
-			return &loadResult{val: val}, nil
+			return &loadResult{val: val, cacheErr: cacheFailure("key", ErrNotUniqueKeyed)}, nil
 		}
-		b, mErr := c.codec.Marshal(val)
-		if mErr != nil {
-			return &loadResult{val: val}, nil
+		b, eErr := c.encodeRaw(val)
+		if eErr != nil {
+			return &loadResult{val: val, cacheErr: eErr}, nil
 		}
-		if sErr := c.aliasOps.PutByAlias(ctx, primary, alias, b, c.positiveTTL()); sErr != nil {
-			return &loadResult{val: val}, nil
+		if wErr := c.writeAliasRaw(ctx, primary, alias, b, c.positiveTTL()); wErr != nil {
+			return &loadResult{val: val, cacheErr: wErr}, nil
 		}
 		return &loadResult{val: val, populated: true}, nil
 	}
@@ -84,69 +69,79 @@ func (c *Cache[T]) GetByAlias(ctx context.Context, alias AliasRef, loader Loader
 	} else {
 		res, lerr = doLoad()
 	}
+	// Each caller joins its own read or decode failure with the populate failure that singleflight shared.
+	var shared error
+	if sharedRes, ok := res.(*loadResult); ok && sharedRes != nil {
+		shared = sharedRes.cacheErr
+	}
+	cacheErr := errors.Join(localErr, shared)
 	if errors.Is(lerr, ErrNotFound) {
 		c.metrics.recordOutcome(ctx, Loaded)
-		return nil, Loaded, ErrNotFound
+		return nil, Loaded, c.resolve(lerr, cacheErr)
 	}
 	if lerr != nil {
-		return nil, Loaded, lerr
+		return nil, Loaded, c.resolve(lerr, cacheErr)
 	}
-	out, _ := res.(*loadResult) //nolint:not-an-error -- doLoad returns *loadResult on nil error
+	out, ok := res.(*loadResult)
+	if !ok {
+		// doLoad returns a *loadResult whenever it returns no error, so this is unreachable.
+		return nil, Loaded, c.resolve(ErrNotFound, cacheErr)
+	}
 	if out.populated {
 		c.metrics.recordOutcome(ctx, Loaded)
-		return out.val, Loaded, nil
+		return out.val, Loaded, c.resolve(nil, cacheErr)
 	}
 	c.metrics.recordOutcome(ctx, LoadedNotCached)
-	return out.val, LoadedNotCached, nil
+	return out.val, LoadedNotCached, c.resolve(nil, cacheErr)
 }
 
 // PutAliased write-throughs writer's value under primaryKey and registers alias (one-alias-per-
 // field: re-registering a field replaces its old value). Only valid on an alias-group cache.
 func (c *Cache[T]) PutAliased(ctx context.Context, primaryKey string, alias AliasRef, writer Writer[T]) (*T, Outcome, error) {
 	if !c.isAliasGroup {
-		return nil, Written, ErrNotAliasGroup
+		return nil, Written, c.resolve(ErrNotAliasGroup, nil)
 	}
-	val, err := writer(ctx)
-	if err != nil {
-		return nil, Written, err
+	val, dbErr := c.runWriter(ctx, writer)
+	if dbErr != nil {
+		return nil, Written, c.resolve(dbErr, nil)
 	}
 	if val == nil {
-		return nil, Written, ErrNilWrite
+		return nil, Written, c.resolve(ErrNilWrite, nil)
 	}
-	b, mErr := c.codec.Marshal(val)
-	if mErr != nil {
-		c.metrics.recordOutcome(ctx, WrittenNotCached)
-		return val, WrittenNotCached, nil
+	b, cacheErr := c.encodeRaw(val)
+	if cacheErr == nil {
+		cacheErr = c.writeAliasRaw(ctx, primaryKey, alias, b, c.positiveTTL())
 	}
-	if sErr := c.aliasOps.PutByAlias(ctx, primaryKey, alias, b, c.positiveTTL()); sErr != nil {
+	if cacheErr != nil {
+		// The write already committed. Only caching it failed, so the value is still returned.
 		c.metrics.recordOutcome(ctx, WrittenNotCached)
-		return val, WrittenNotCached, nil
+		return val, WrittenNotCached, c.resolve(nil, cacheErr)
 	}
 	c.metrics.recordOutcome(ctx, Written)
-	return val, Written, nil
+	return val, Written, c.resolve(nil, nil)
 }
 
-// PutAliasedValue caches a value you already hold under primaryKey and registers alias, with no
+// SetAliased caches a value you already hold under primaryKey and registers alias, with no
 // writer. Only valid on an alias-group cache.
-func (c *Cache[T]) PutAliasedValue(ctx context.Context, primaryKey string, alias AliasRef, val *T) error {
+func (c *Cache[T]) SetAliased(ctx context.Context, primaryKey string, alias AliasRef, val *T) error {
 	if !c.isAliasGroup {
-		return ErrNotAliasGroup
+		return c.resolve(ErrNotAliasGroup, nil)
 	}
 	if val == nil {
-		return ErrNilWrite
+		return c.resolve(ErrNilWrite, nil)
 	}
-	b, err := c.codec.Marshal(val)
-	if err != nil {
-		return err
+	b, err := c.encodeRaw(val)
+	if err == nil {
+		err = c.writeAliasRaw(ctx, primaryKey, alias, b, c.positiveTTL())
 	}
-	return c.aliasOps.PutByAlias(ctx, primaryKey, alias, b, c.positiveTTL())
+	return c.resolve(nil, err)
 }
 
 // EvictByAlias deletes the whole group reachable through alias. Only valid on an alias-group cache.
 func (c *Cache[T]) EvictByAlias(ctx context.Context, alias AliasRef) error {
 	if !c.isAliasGroup {
-		return ErrNotAliasGroup
+		return c.resolve(ErrNotAliasGroup, nil)
 	}
 	c.metrics.recordEvict(ctx, 1)
-	return c.aliasOps.EvictByAlias(ctx, alias)
+	return c.resolve(nil, c.evictAliasRaw(ctx, alias))
 }

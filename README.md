@@ -63,7 +63,7 @@ Most Go caching options are either a **raw store** (a Redis client, an in-memory
 
 ### Cache stampede
 
-A **cache stampede** — also called a **thundering herd** (or "dog-piling") — happens when a hot key is missing or has just expired and many concurrent requests all miss it at the same instant, so they *all* fall through to the database at once and can overwhelm it. smartcache prevents this on reads: concurrent `GetByKey` calls for the same key are coalesced so that only one runs your loader and performs the write-back, while the rest wait and share that single result. This is on by default (disable with `DisableSingleflight`). Writes are never coalesced — each `PutByKey`/`PutValue` is a distinct intended write, and `GetManyByKey`'s batched load is not coalesced across concurrent `GetManyByKey` calls either.
+A **cache stampede** — also called a **thundering herd** (or "dog-piling") — happens when a hot key is missing or has just expired and many concurrent requests all miss it at the same instant, so they *all* fall through to the database at once and can overwhelm it. smartcache prevents this on reads: concurrent `GetByKey` calls for the same key are coalesced so that only one runs your loader and performs the write-back, while the rest wait and share that single result. This is on by default (disable with `DisableSingleflight`). Writes are never coalesced — each `PutByKey`/`Set` is a distinct intended write, and `GetManyByKey`'s batched load is not coalesced across concurrent `GetManyByKey` calls either.
 
 Background reading: [Cache stampede (Wikipedia)](https://en.wikipedia.org/wiki/Cache_stampede).
 
@@ -71,7 +71,7 @@ Background reading: [Cache stampede (Wikipedia)](https://en.wikipedia.org/wiki/C
 
 - **`Manager` + `Register`** — the only way to build a `Cache[T]`. A `Manager` holds the injected `CacheStore`, a set of default options, and (optionally) an OpenTelemetry metrics exporter; `Register[T]` creates one named `Cache[T]` on it, inheriting the manager's defaults unless you override them for that entity.
 - **`CacheStore` interface** — the injected cache backend (never the application's own database). `memstore` (in-memory) and `redisstore` (go-redis) are provided; bring your own implementation for any other system.
-- **Generic `Cache[T]`** — read-through `GetByKey`/`GetManyByKey` with a loader function; write-through `PutByKey` with a writer function; `PutValue` to cache a value you already hold, with no external write; `EvictByKey` and `EvictManyByKey` for delete-on-write; `EvictByKeyPrefix` to delete every entry whose key starts with a given prefix (a rare bulk operation, for example erasing one tenant); value-derived `Put`, `PutValue`, and `Evict` methods that derive the cache key from `val.CacheUniqueKey()`.
+- **Generic `Cache[T]`** — read-through `GetByKey`/`GetManyByKey` with a loader function; write-through `PutByKey` with a writer function; `Set` to cache a value you already hold, with no external write; `EvictByKey` and `EvictManyByKey` for delete-on-write; `EvictByKeyPrefix` to delete every entry whose key starts with a given prefix (a rare bulk operation, for example erasing one tenant); value-derived `Put`, `Set`, `Evict`, and `Delete` methods that derive the cache key from `val.CacheUniqueKey()`. Delete methods run your deleter first, then evict: `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByAlias`, `DeleteByKeyPrefix`.
 - **`RegisterAliasGroup` + alias groups** — an opt-in second constructor for a value reachable by several lookup keys (id, email, slug, …), where a write or delete through any one of them keeps the rest consistent — requires `T` to implement `UniqueKeyed`; pick per-cache slot placement with AliasMode (Colocated vs Sharded) for Redis Cluster — see [`RegisterAliasGroup`](#registeraliasgroup--one-value-many-lookup-keys).
 - **Required positive TTL backstop** — the resolved `TTL` must be positive. Opt in to no expiry via `AllowInfinite: true`.
 - **Downward-only TTL jitter** — both `TTL` and `NegativeTTL` are independently shaved down by a random fraction (default 10%, configurable, 0 disables) so keys written together don't all expire in sync.
@@ -88,12 +88,13 @@ Background reading: [Cache stampede (Wikipedia)](https://en.wikipedia.org/wiki/C
 - **`GetManyByKey` batch-read failures** — if the backend's batch read fails, every requested key is treated as a miss and loaded via `loadMissing`, exactly as if none of them were cached; the batch-read failure itself never surfaces to the caller.
 - **EvictByKey failures** — if a backend `Delete` call fails, the error is returned to the caller so it can retry or alert.
 - **EvictByKeyPrefix failures** — a prefix that contains `*` returns `ErrWildcardKeyPrefix` before anything is deleted. If the store fails partway through, `EvictByKeyPrefix` returns the count removed so far together with the joined error, so the call can be repeated. On `redisstore`, a failed `DEL` does not stop the sweep (the remaining keys are still deleted), and an error from the key scan is joined into the result. For an alias-group cache on `redisstore`, an error from the key scan aborts the call before any record is evicted (count `0`); a failure while evicting one record is joined and the other records are still evicted. Entries that a failed call left behind expire when their TTL backstop elapses.
-- **Value-derived method failures** — when using `Put(ctx, writer)`, `PutValue(ctx, val)`, or `Evict(ctx, val)`, if `T` does not implement `UniqueKeyed`, these methods return `ErrNotUniqueKeyed`.
+- **Value-derived method failures** — when using `Put(ctx, writer)`, `Set(ctx, val)`, `Evict(ctx, val)`, or `Delete(ctx, val, deleter)`, if `T` does not implement `UniqueKeyed`, these methods return `ErrNotUniqueKeyed`.
+- **Delete failures.** The deleter runs first. If the deleter fails, its error returns unchanged and nothing is evicted. A failed eviction after a successful delete returns `DeletedNotEvicted` with a nil error. `DeleteByKeyPrefix` checks its inputs before the deleter runs.
 - **TTL backstop** — the TTL bounds how long any missed or failed eviction can leave a stale value in the cache.
 
 ## Outcomes
 
-`GetByKey`, `GetManyByKey`, and `PutByKey` each report an `Outcome` so callers can meter cache-hit rate and alert on populate failures. `GetByKey`/`GetManyByKey` never return a `PutByKey`-only outcome, and `PutByKey` never returns a `GetByKey`-only outcome — the two are read-side and write-side vocabularies, not interchangeable.
+`GetByKey`, `GetManyByKey`, `PutByKey`, and the Delete methods each report an `Outcome` so callers can meter cache-hit rate and alert on populate failures. `GetByKey`/`GetManyByKey` never return a `PutByKey`-only outcome, and `PutByKey` never returns a `GetByKey`-only outcome — the two are read-side and write-side vocabularies, not interchangeable.
 
 `GetByKey` and `GetManyByKey` return (or, for `GetManyByKey`, meter per key) one of:
 
@@ -107,7 +108,12 @@ Background reading: [Cache stampede (Wikipedia)](https://en.wikipedia.org/wiki/C
 - `Written` — the writer ran and the value it returned was cached.
 - `WrittenNotCached` — the writer ran, but the backend `Set` failed; the value is still returned, uncached.
 
-`PutValue`, `Put` (value-derived), and `PutValueByKey` return only an `error` — they have no `Outcome`, since they perform no external write (or no external write separate from value derivation) to characterize.
+The Delete methods return one of:
+
+- `Deleted`: the deleter succeeded and the cache entry was evicted.
+- `DeletedNotEvicted`: the deleter succeeded, but evicting the cache entry failed. The error is nil.
+
+The Set and Evict methods return only an `error`. They perform no external write, so there is no `Outcome` to report.
 
 ## Usage
 
@@ -129,9 +135,17 @@ type User struct {
 	Name string
 }
 
+// goRedisAdapter wraps a go-redis client so it also implements redisstore.KeyScanner.
+type goRedisAdapter struct{ *redis.Client }
+
+// ScanKeys scans the keys that match the pattern, through redisstore.ScanAll.
+func (a goRedisAdapter) ScanKeys(ctx context.Context, match string, fn func(keys []string) error) error {
+	return redisstore.ScanAll(ctx, a.Client, match, fn)
+}
+
 func main() {
 	rdb := redis.NewClient(&redis.Options{Addr: "localhost:6379"})
-	store := redisstore.New(rdb)
+	store := redisstore.New(goRedisAdapter{rdb}) // New panics unless conn implements KeyScanner
 
 	mgr, err := smartcache.NewManager(store)
 	if err != nil {
@@ -243,17 +257,17 @@ right after this `PutByKey` is served from cache with no database round trip. If
 deduplicated: two concurrent `PutByKey` calls for the same key are two distinct writes, and singleflight would
 silently drop one of them. `outcome` is `Written` or `WrittenNotCached` — see [Outcomes](#outcomes).
 
-### `PutValueByKey` — direct cache write by key
+### `SetByKey` — direct cache write by key
 
 ```go
-if err := users.PutValueByKey(ctx, "u_456", newUser); err != nil {
+if err := users.SetByKey(ctx, "u_456", newUser); err != nil {
 	panic(err)
 }
 ```
 
-`PutValueByKey` writes a value you already hold straight into the cache — no external write happens, no writer
+`SetByKey` writes a value you already hold straight into the cache — no external write happens, no writer
 function is called. Use it when your own code already performed the real write (e.g. you just ran the `INSERT`
-yourself) and you only need the cache updated to match it. `PutValueByKey` returns only an `error`; it has no
+yourself) and you only need the cache updated to match it. `SetByKey` returns only an `error`; it has no
 `Outcome`, since there is no external write for one to characterize.
 
 ### `EvictByKey` — delete-on-write by key
@@ -266,8 +280,28 @@ if err := users.EvictByKey(ctx, "u_123"); err != nil {
 ```
 
 `EvictByKey` removes the cached entry for `"u_123"` right away. Call it after the source of truth changes outside of
-`PutByKey`/`PutValueByKey`, so the next `GetByKey` for that key is a clean read-through instead of serving stale data.
+`PutByKey`/`SetByKey`, so the next `GetByKey` for that key is a clean read-through instead of serving stale data.
 `EvictManyByKey` does the same for several keys at once, joining any errors.
+
+### `DeleteByKey` and `DeleteManyByKey` — delete, then evict
+
+```go
+// Delete the row first. The cache entry is evicted only after the delete succeeds.
+outcome, err := users.DeleteByKey(ctx, "u_123", func(ctx context.Context) error {
+	return deleteUserFromDB(ctx, "u_123") // your own database call
+})
+if err != nil {
+	panic(err) // the delete failed; nothing was evicted
+}
+fmt.Println(outcome) // Deleted, or DeletedNotEvicted if the eviction failed
+
+// The keys deleter returns the cache keys of the rows it removed.
+outcome, err = users.DeleteManyByKey(ctx, func(ctx context.Context) ([]string, error) {
+	return deleteUsersFromDB(ctx, "app-1") // your own batched database call
+})
+```
+
+`DeleteByKey` runs your deleter first. If the deleter fails, its error returns unchanged and nothing is evicted. A failed eviction gives `DeletedNotEvicted` with a nil error. `DeleteManyByKey` evicts the keys its deleter returns. A deleter error evicts nothing, even when keys come back.
 
 ### `EvictByKeyPrefix` — bulk delete by key prefix
 
@@ -293,7 +327,7 @@ fmt.Println("evicted", removed, "entries")
 starts with `keyPrefix`, and returns how many it removed. Cached "not found" markers under a matching key are removed too.
 The prefix is **literal**: a prefix that contains `*` is rejected with `ErrWildcardKeyPrefix`, so a caller can never ask for a pattern, and `?`, `[`, `]` and `\` match themselves. End the prefix with your own
 separator (as `"app-123::"` does) so that `"app-12"` can never match `"app-123"`'s entries. Four outcomes are errors
-you can test with `errors.Is`: an empty prefix returns `ErrEmptyKeyPrefix`, a prefix that contains `*` returns `ErrWildcardKeyPrefix`, a store without the capability returns
+you can test with `errors.Is`: an empty prefix returns `ErrEmptyKeyPrefix`, a prefix that contains `*` returns `ErrWildcardKeyPrefix`, a custom store without the capability returns
 `ErrPrefixEvictNotSupported`, and a partial failure returns the count removed so far with the joined error (see
 [Failure Semantics](#failure-semantics)).
 
@@ -307,9 +341,22 @@ has already expired but whose members hash is still present is cleaned up too.
 > grows with the number of keys in Redis, not only with the number of matches. Use it for rare bulk operations such
 > as erasing one tenant, never per request.
 
-`memstore` supports `EvictByKeyPrefix` out of the box. `redisstore` supports it when the connection passed to
-`redisstore.New` also implements `redisstore.KeyScanner` (see [Implementation Notes](#redisstorekeyscanner--scanning-keys-for-prefix-eviction)).
-With a connection that cannot scan keys, `EvictByKeyPrefix` returns `ErrPrefixEvictNotSupported`.
+`memstore` supports `EvictByKeyPrefix` out of the box. `redisstore` supports it too. `redisstore.New` panics with `ErrKeyScannerRequired` unless the connection implements `redisstore.KeyScanner` (see [Implementation Notes](#redisstorekeyscanner--scanning-keys-for-prefix-eviction)). A custom store that cannot prefix-delete returns `ErrPrefixEvictNotSupported`, and `DeleteByKeyPrefix` returns it before the deleter runs.
+
+### Through the source of truth vs cache only
+
+Each write and delete has a parallel pair: one runs your callback, the other touches only the cache.
+
+| Through the source of truth (callback, then cache) | Cache only |
+|---|---|
+| `PutByKey(key, writer)` | `SetByKey(key, val)` |
+| `Put(writer)` (key from the returned value) | `Set(val)` (key from `val.CacheUniqueKey()`) |
+| `PutAliased(primaryKey, alias, writer)` | `SetAliased(primaryKey, alias, val)` |
+| `DeleteByKey(key, deleter)` | `EvictByKey(key)` |
+| `Delete(val, deleter)` (key from `val.CacheUniqueKey()`) | `Evict(val)` |
+| `DeleteManyByKey(keysDeleter)` | `EvictManyByKey(keys...)` |
+| `DeleteByKeyPrefix(prefix, deleter)` | `EvictByKeyPrefix(prefix)` |
+| `DeleteByAlias(alias, deleter)` | `EvictByAlias(alias)` |
 
 ### Key-taking vs value-derived methods
 
@@ -317,16 +364,18 @@ smartcache offers two parallel method families, distinguished by how they derive
 
 **Key-taking methods** — explicit cache key parameter:
 - `GetByKey(ctx, key, loader)`, `GetManyByKey(ctx, keys, loadMissing)` — read-through by explicit key
-- `PutByKey(ctx, key, writer)`, `PutValueByKey(ctx, key, val)` — write-through by explicit key
+- `PutByKey(ctx, key, writer)`, `SetByKey(ctx, key, val)` — write-through by explicit key
 - `EvictByKey(ctx, key)`, `EvictManyByKey(ctx, keys)` — delete by explicit key
+- `DeleteByKey(ctx, key, deleter)`, `DeleteManyByKey(ctx, keysDeleter)`, `DeleteByKeyPrefix(ctx, keyPrefix, deleter)`: run your deleter, then evict
 - `EvictByKeyPrefix(ctx, keyPrefix)` — delete every entry whose key starts with `keyPrefix`; returns the number removed
 
 These work for **any** `T`, including slice types, and do not require `T` to implement any interface.
 
 **Value-derived methods** — key derived from `val.CacheUniqueKey()`:
 - `Put(ctx, writer)` — write-through, derives key from result of `writer` (requires `T` implements `UniqueKeyed`)
-- `PutValue(ctx, val)` — direct cache write, derives key from `val` (requires `T` implements `UniqueKeyed`)
+- `Set(ctx, val)` — direct cache write, derives key from `val` (requires `T` implements `UniqueKeyed`)
 - `Evict(ctx, val)` — delete, derives key from `val` (requires `T` implements `UniqueKeyed`)
+- `Delete(ctx, val, deleter)`: runs your deleter, then evicts. Derives key from `val` (requires `T` implements `UniqueKeyed`).
 
 These methods **require** `T` to implement `UniqueKeyed { CacheUniqueKey() string }`, and return `ErrNotUniqueKeyed` if it doesn't. Use value-derived methods when the cache key is a natural part of the entity itself (e.g. a user's ID). Use key-taking methods for everything else, including slice types and composite caches.
 
@@ -356,7 +405,7 @@ through **any** key keeps the rest consistent. `User` must implement `UniqueKeye
 first use — if `User` doesn't implement it, or if the injected `CacheStore` doesn't support alias groups. Both
 bundled stores, `memstore` and `redisstore`, support alias groups. Plain `Register` does **not** require `UniqueKeyed`, so slice types and other composites can be cached with `Register`.
 
-### `PutAliased` / `PutAliasedValue` — register an alias
+### `PutAliased` / `SetAliased` — register an alias
 
 ```go
 _, _, err = users.PutAliased(ctx, "u_123", smartcache.AliasRef{Field: "email", Value: "ada@example.com"},
@@ -366,7 +415,7 @@ _, _, err = users.PutAliased(ctx, "u_123", smartcache.AliasRef{Field: "email", V
 ```
 
 `PutAliased` is `PutByKey`'s alias-aware counterpart — it runs your writer and registers the given alias for the
-result, so a later `GetByAlias` finds it. `PutAliasedValue` is `PutValueByKey`'s counterpart: it registers an alias
+result, so a later `GetByAlias` finds it. `SetAliased` is `SetByKey`'s counterpart: it registers an alias
 for a value you already hold, with no writer call. Call either once per alias, as your code first needs each
 lookup path. A field holds at most one value per record: registering `email` again for the same primary
 replaces the old one, and if that email was already registered to a *different* primary, it is moved rather
@@ -395,8 +444,10 @@ if err := users.EvictByAlias(ctx, smartcache.AliasRef{Field: "email", Value: "ad
 
 `EvictByAlias` is `EvictByKey`'s alias-aware counterpart: deleting through an alias removes the value and **every**
 alias for it, exactly as deleting through the primary key does — so no lookup path is left pointing at stale or
-deleted data. There is no separate "update by alias" method: a primary `PutByKey`/`PutValueByKey` already updates every
+deleted data. There is no separate "update by alias" method: a primary `PutByKey`/`SetByKey` already updates every
 alias's view.
+
+`DeleteByAlias(ctx, alias, deleter)` runs your deleter first, then evicts the same way.
 
 ### Slot placement: `AliasColocated` vs `AliasSharded`
 
@@ -490,13 +541,13 @@ defer func() { _ = mgr.Shutdown(context.Background()) }()
 
 When `WithOTLP` is configured, every cache registered on the manager gets its own set of counters —
 `smartcache.<name>.hit`, `.loaded`, `.loaded_not_cached`, `.negative_hit`, `.load_error`, `.written`,
-`.written_not_cached`, `.evict` — plus a `smartcache.<name>.load_latency` histogram (seconds), exported over OTLP
+`.written_not_cached`, `.deleted`, `.deleted_not_evicted`, `.evict` — plus a `smartcache.<name>.load_latency` histogram (seconds), exported over OTLP
 gRPC on a background interval (default 15s), fire-and-forget. Metrics are never labeled by cache key — only by
 the cache's registered name — so cardinality stays bounded regardless of traffic. Call `Manager.Shutdown` on
 process exit to flush the final batch; it is a no-op when `WithOTLP` was never configured, so callers that don't
 need metrics pay no lifecycle cost.
 
-The `.evict` counter counts evictions requested or performed: `EvictByKey` adds 1, `EvictManyByKey` adds the number of keys it was given, and `EvictByKeyPrefix` adds the number of entries it removed (keys for a plain cache, records for an alias group). `EvictByKeyPrefix` adds nothing when it removes none, including when it returns an error before removing anything.
+The `.evict` counter counts evictions requested or performed: `EvictByKey` adds 1, `EvictManyByKey` adds the number of keys it was given, and `EvictByKeyPrefix` adds the number of entries it removed (keys for a plain cache, records for an alias group). `EvictByKeyPrefix` adds nothing when it removes none, including when it returns an error before removing anything. The `.deleted` and `.deleted_not_evicted` counters count Delete outcomes. Every Delete method adds to `.evict` through the same eviction path.
 
 ## Configuration
 
@@ -548,7 +599,7 @@ Pointer fields; `nil` inherits the manager default, non-nil overrides it.
 ## Examples
 
 Runnable, end-to-end examples live in [`examples/`](./examples), demonstrating every method above — `GetByKey` (miss
-then hit), negative caching, `PutValueByKey`, `PutByKey`, `GetManyByKey`, and `EvictByKey` — against both backends:
+then hit), negative caching, `SetByKey`, `PutByKey`, `GetManyByKey`, and `EvictByKey` — against both backends:
 
 ```bash
 cd examples
@@ -595,7 +646,7 @@ type CacheStore interface {
 ```
 
 `Cache[T]` owns all serialization — `CacheStore` only ever sees raw bytes, never the cached type `T`. Pass your
-implementation to `smartcache.NewManager(store, ...)` in place of `memstore.New()` or `redisstore.New(rdb)`.
+implementation to `smartcache.NewManager(store, ...)` in place of `memstore.New()` or `redisstore.New(conn)`.
 
 Optionally, also implement `BatchCacheStore` (embeds `CacheStore` and adds one `GetMany(ctx, keys) (map[string][]byte, error)` method) so `Cache[T].GetManyByKey` can read several keys in a single round trip instead of falling back to one `GetByKey` call per key. `redisstore` implements it via Redis `MGET`; `memstore` implements it with an in-process loop.
 
@@ -633,10 +684,10 @@ type AliasRef struct {
 
 type AliasOps interface {
 	GetValue(ctx context.Context, primary string) ([]byte, error)
-	PutValue(ctx context.Context, primary string, val []byte, ttl time.Duration) error
+	SetValue(ctx context.Context, primary string, val []byte, ttl time.Duration) error
 	EvictByPrimary(ctx context.Context, primary string) error
 	GetByAlias(ctx context.Context, ref AliasRef) ([]byte, error)
-	PutByAlias(ctx context.Context, primary string, ref AliasRef, val []byte, ttl time.Duration) error
+	SetByAlias(ctx context.Context, primary string, ref AliasRef, val []byte, ttl time.Duration) error
 	EvictByAlias(ctx context.Context, ref AliasRef) error
 }
 
@@ -671,7 +722,7 @@ type PrefixAliasOps interface {
 
 ### `redisstore.KeyScanner` — scanning keys for prefix eviction
 
-`redisstore` finds the keys to delete with `SCAN`. `RedisConn` is **unchanged**: it still has the same six methods, so every existing `RedisConn` implementation keeps compiling and working. Prefix eviction needs one more capability, expressed as a separate optional interface that the connection may implement:
+`redisstore` finds the keys to delete with `SCAN`. `RedisConn` is **unchanged**: it still has the same six methods. Prefix eviction needs one more capability. `redisstore.New` requires it, so the connection must implement this interface. A raw `*redis.Client` does not, so wrap it (see [Usage](#usage)):
 
 ```go
 type KeyScanner interface {
@@ -682,7 +733,7 @@ type KeyScanner interface {
 }
 ```
 
-`redisstore` checks for `KeyScanner` when `EvictByKeyPrefix` is called, not when the cache is registered. A connection that does not implement it makes `EvictByKeyPrefix` return `ErrPrefixEvictNotSupported`; nothing else changes. The contract an implementation must keep:
+`redisstore.New` checks for `KeyScanner` and panics with `ErrKeyScannerRequired` when it is missing. The contract an implementation must keep:
 
 - The keys that `ScanKeys` passes to `fn` are in the **same key space** as the other `RedisConn` methods accept. A connection that adds its own key prefix (for example an environment prefix) to every key must apply that prefix to the `match` pattern and strip it from the keys it passes to `fn`.
 - `ScanKeys` must not call `fn` concurrently, and must stop and return the first error `fn` returns.
@@ -717,30 +768,32 @@ small adapter type that implements `CacheStore` by calling into that library —
 
 ## Outcome reference
 
-`GetByKey`, `GetManyByKey`, and `PutByKey` return an `Outcome` (an `int` enum with a `String()` method) describing how the call
-was served. `GetByKey`/`GetManyByKey` use the read-side values; `PutByKey` uses the write-side values; the two never mix.
+The Get, Put, and Delete methods return an `Outcome` (an `int` enum with a `String()` method) describing how the call
+was served. `GetByKey`/`GetManyByKey` use the read-side values; `PutByKey` uses the write-side values; the two never mix. The Delete methods use the delete-side values `Deleted` and `DeletedNotEvicted`.
 
 | Outcome | Reported by | Meaning |
 |---|---|---|
-| `Hit` | `GetByKey`, `GetManyByKey` | Served from the cache (present and not expired). |
-| `Loaded` | `GetByKey`, `GetManyByKey` | A miss occurred, the loader ran, and the value was cached. `GetManyByKey` also reports `Loaded` for a key confirmed not-found in the source. |
-| `LoadedNotCached` | `GetByKey`, `GetManyByKey` | A miss occurred and the loader ran, but the backend `Set` failed; the value is still returned, uncached. |
-| `NegativeHit` | `GetByKey`, `GetManyByKey` | A previously cached "not found" was served. |
-| `Written` | `PutByKey` | The writer ran and the value it returned was cached. |
-| `WrittenNotCached` | `PutByKey` | The writer ran, but the backend `Set` failed; the value is still returned, uncached. |
+| `Hit` | `GetByKey`, `GetManyByKey`, `GetByAlias` | Served from the cache (present and not expired). |
+| `Loaded` | `GetByKey`, `GetManyByKey`, `GetByAlias` | A miss occurred, the loader ran, and the value was cached. `GetManyByKey` also reports `Loaded` for a key confirmed not-found in the source. |
+| `LoadedNotCached` | `GetByKey`, `GetManyByKey`, `GetByAlias` | A miss occurred and the loader ran, but the backend `Set` failed; the value is still returned, uncached. |
+| `NegativeHit` | `GetByKey`, `GetManyByKey`, `GetByAlias` | A previously cached "not found" was served. |
+| `Written` | `PutByKey`, `Put`, `PutAliased` | The writer ran and the value it returned was cached. |
+| `WrittenNotCached` | `PutByKey`, `Put`, `PutAliased` | The writer ran, but the backend `Set` failed; the value is still returned, uncached. |
+| `Deleted` | `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByAlias`, `DeleteByKeyPrefix` | The deleter succeeded and the cache entry was evicted. |
+| `DeletedNotEvicted` | `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByAlias`, `DeleteByKeyPrefix` | The deleter succeeded, but evicting the cache entry failed. The error is nil. |
 
-`PutValueByKey`, `Put`, `PutValue`, `EvictByKey`, and `EvictManyByKey` return only an `error` — they have no `Outcome`. `EvictByKeyPrefix` returns `(int64, error)`: the number of entries removed and an error — it has no `Outcome` either.
+`SetByKey`, `Set`, `SetAliased`, `EvictByKey`, `EvictManyByKey`, `Evict`, and `EvictByAlias` return only an `error`. `EvictByKeyPrefix` returns `(int64, error)` and has no `Outcome`. `DeleteByKeyPrefix` returns `(int64, Outcome, error)`.
 
 ## Error reference
 
-All sentinels are exported from the `smartcache` package; check them with `errors.Is`. `ErrPointerType` and `ErrAliasingNotSupported` are the
+All sentinels are exported from the `smartcache` package; check them with `errors.Is`. `ErrPointerType`, `ErrAliasingNotSupported`, and `ErrKeyScannerRequired` are the
 only ones that **panic** (programming errors caught at construction) rather than being returned.
 
 | Sentinel | Raised by | When |
 |---|---|---|
 | `ErrNotFound` | `GetByKey` / `GetManyByKey` return it; your loader returns it | A cacheable "not found". Your loader returns it to mark a not-found (this is what enables negative caching); `GetByKey` returns it to you. Detect with `errors.Is(err, smartcache.ErrNotFound)`. |
-| `ErrNilWrite` | `PutByKey` (returned) | The writer returned `(nil, nil)`; the cache is never set to a nil value. |
-| `ErrNotUniqueKeyed` | `Put` / `PutValue` / `Evict` (returned) | `T` does not implement `UniqueKeyed`, but a value-derived method was called. |
+| `ErrNilWrite` | `Put`, `PutByKey`, `PutAliased` (writer returned `(nil, nil)`); `Set`, `SetAliased`, `Evict`, `Delete` (nil value passed) | The cache is never set to a nil value. `SetByKey` does not check for nil. |
+| `ErrNotUniqueKeyed` | `Put` / `Set` / `Evict` / `Delete` (returned) | `T` does not implement `UniqueKeyed`, or its key is empty, but a value-derived method was called. |
 | `ErrInvalidTTL` | `Register` (returned) | The resolved `TTL <= 0` and `AllowInfinite` is false. |
 | `ErrInvalidJitterFraction` | `Register` (returned) | The resolved jitter fraction is outside `[0, 1)`. |
 | `ErrEmptyName` | `Register` (returned) | The cache name is empty. |
@@ -748,10 +801,12 @@ only ones that **panic** (programming errors caught at construction) rather than
 | `ErrPointerType` | `Register` / `RegisterAliasGroup` (**panics**) | `T` is itself a pointer type (e.g. `Register[*User]`) — a programming error, caught at construction. |
 | `ErrNilStore` | `NewManager` (returned) | The `CacheStore` passed to `NewManager` is nil. |
 | `ErrAliasingNotSupported` | `RegisterAliasGroup` (**panics**) | The injected `CacheStore` doesn't support alias groups. |
-| `ErrNotAliasGroup` | `GetByAlias` / `PutAliased` / `PutAliasedValue` / `EvictByAlias` (returned) | Called on a cache built with `Register` instead of `RegisterAliasGroup`. |
-| `ErrEmptyKeyPrefix` | `EvictByKeyPrefix` (returned) | The `keyPrefix` is empty. An empty prefix would match every entry of the cache, so it is rejected instead of flushing it. |
-| `ErrWildcardKeyPrefix` | `EvictByKeyPrefix` (returned) | The `keyPrefix` contains the wildcard `*`. A prefix is always literal, so `*` is rejected before anything is deleted. |
-| `ErrPrefixEvictNotSupported` | `EvictByKeyPrefix` (returned) | The manager's store does not implement `PrefixCacheStore` (or, for an alias-group cache, its `AliasOps` does not implement `PrefixAliasOps`), or the `redisstore` connection does not implement `redisstore.KeyScanner`. |
+| `ErrNotAliasGroup` | `GetByAlias` / `PutAliased` / `SetAliased` / `EvictByAlias` / `DeleteByAlias` (returned) | Called on a cache built with `Register` instead of `RegisterAliasGroup`. |
+| `ErrEmptyKeyPrefix` | `EvictByKeyPrefix` / `DeleteByKeyPrefix` (returned; `DeleteByKeyPrefix` before the deleter runs) | The `keyPrefix` is empty. An empty prefix would match every entry of the cache, so it is rejected instead of flushing it. |
+| `ErrWildcardKeyPrefix` | `EvictByKeyPrefix` / `DeleteByKeyPrefix` (returned; `DeleteByKeyPrefix` before the deleter runs) | The `keyPrefix` contains the wildcard `*`. A prefix is always literal, so `*` is rejected before anything is deleted. |
+| `ErrPrefixEvictNotSupported` | `EvictByKeyPrefix` / `DeleteByKeyPrefix` (returned; `DeleteByKeyPrefix` before the deleter runs) | A custom store does not implement `PrefixCacheStore`, or for an alias-group cache its `AliasOps` does not implement `PrefixAliasOps`. `redisstore` never returns it. |
+| `ErrKeyScannerRequired` | `redisstore.New` (panic value) | The connection does not implement `redisstore.KeyScanner`, or it is nil. Wrap the go-redis client so it implements `ScanKeys`. |
+| `ErrNilDeleter` | `DeleteByKey` / `Delete` / `DeleteManyByKey` / `DeleteByAlias` / `DeleteByKeyPrefix` (returned) | The deleter (or keys deleter) is nil. Nothing is deleted or evicted. |
 | `ErrStoreMiss` | `CacheStore.Get` (backend contract) | The key is absent. A backend's `Get` returns it and `Cache[T]` treats it as a miss; it is never surfaced to callers. Relevant only when writing a custom backend. |
 
 ## License

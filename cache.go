@@ -25,13 +25,14 @@ type jsonCodec struct{}
 func (jsonCodec) Marshal(v any) ([]byte, error)   { return json.Marshal(v) }
 func (jsonCodec) Unmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
 
-// Outcome describes how Cache[T].Get or Cache[T].Put served a request, so the
-// caller can meter hit rate and alarm on populate failures without the
+// Outcome describes how Cache[T].Get, Cache[T].Put, or a Cache[T].Delete* method served a request, so
+// the caller can meter hit rate and alarm on populate failures without the
 // library logging anything. Hit, Loaded, LoadedNotCached, and NegativeHit are
 // Get-only (they name a load that happened on a read). Written and
 // WrittenNotCached are Put-only (they name a write that happened, not a
 // load) — Put never returns a Get-only value and Get never returns a
-// Put-only value.
+// Put-only value. Deleted and DeletedNotEvicted are Delete*-only: they name a
+// delete that happened, and only the Delete methods return them.
 type Outcome int
 
 const (
@@ -40,16 +41,21 @@ const (
 	// Loaded means Get missed, the loader ran, and the value was cached.
 	Loaded
 	// LoadedNotCached means Get missed, the loader ran, but writing the value
-	// back to the store failed. The value is still returned; the read never fails.
+	// back to the store failed. The value is still returned, with an ErrCacheFailed error unless TolerateCacheErrors is set.
 	LoadedNotCached
 	// NegativeHit means Get served a cached "not found" marker.
 	NegativeHit
 	// Written means Put's writer succeeded and the value was cached.
 	Written
 	// WrittenNotCached means Put's writer succeeded, but writing the value to
-	// the store failed. The value is still returned; the write never fails on
-	// account of the cache.
+	// the store failed. The value is still returned, with an ErrCacheFailed error unless TolerateCacheErrors is set.
 	WrittenNotCached
+	// Deleted means the deleter succeeded and the cache entry was evicted.
+	Deleted
+	// DeletedNotEvicted means the deleter succeeded but evicting from the store
+	// failed. The error is nil: the row is already gone from the source of truth,
+	// and the stale entry expires when its TTL backstop elapses.
+	DeletedNotEvicted
 )
 
 // String returns a human-readable name for the outcome.
@@ -67,6 +73,10 @@ func (o Outcome) String() string {
 		return "Written"
 	case WrittenNotCached:
 		return "WrittenNotCached"
+	case Deleted:
+		return "Deleted"
+	case DeletedNotEvicted:
+		return "DeletedNotEvicted"
 	default:
 		return fmt.Sprintf("Outcome(%d)", int(o))
 	}
@@ -104,6 +114,9 @@ type Options struct {
 	Codec Codec
 	// DisableSingleflight turns off de-duplication of concurrent cold loads.
 	DisableSingleflight bool
+	// TolerateCacheErrors makes cache-layer failures return nil instead of ErrCacheFailed. Results and Outcomes
+	// are unchanged either way.
+	TolerateCacheErrors bool
 }
 
 // Cache is a generic, type-safe read-through / delete-on-write cache over a
@@ -129,15 +142,6 @@ func (c *Cache[T]) fullKey(key string) string {
 	return keyspace.NonAliasKey(c.opts.Prefix, key)
 }
 
-// getValue reads a value for a key. Alias-group caches resolve via the AliasOps handle; normal
-// caches do a plain store Get on the full key.
-func (c *Cache[T]) getValue(ctx context.Context, key string) ([]byte, error) {
-	if c.isAliasGroup {
-		return c.aliasOps.GetValue(ctx, key)
-	}
-	return c.store.Get(ctx, c.fullKey(key))
-}
-
 // positiveTTL returns the jittered positive TTL a value is stored under. When
 // AllowInfinite is set the base TTL (which may be <= 0, meaning no expiry) is
 // passed through unchanged; otherwise a downward jitter is applied.
@@ -155,7 +159,9 @@ func (c *Cache[T]) negativeTTL() time.Duration {
 }
 
 // GetByKey reads through to loader on a cache miss. See Outcome for the result
-// modes.
+// modes. A cache failure never stops the loader. A loader result (value, ErrNotFound, or any other loader error)
+// is returned unchanged and never matches ErrCacheFailed. A cache failure on a successful load returns the value
+// with an ErrCacheFailed error (nil when TolerateCacheErrors is set).
 //
 // Sharing note: when singleflight is enabled (the default), a Loaded or
 // LoadedNotCached result may be the exact same *T handed to every concurrent
@@ -164,18 +170,21 @@ func (c *Cache[T]) negativeTTL() time.Duration {
 // before mutating. A Hit result is always freshly unmarshaled per call and
 // is never shared with another caller.
 func (c *Cache[T]) GetByKey(ctx context.Context, key string, loader Loader[T]) (*T, Outcome, error) {
-	raw, getErr := c.getValue(ctx, key)
-	if getErr == nil {
+	// A read or decode failure is a cache failure. The loader still runs, and the failure is reported at the end.
+	raw, found, readErr := c.readRaw(ctx, key)
+	localErr := readErr
+	if found {
 		if bytes.Equal(raw, negativeMarker) {
 			c.metrics.recordOutcome(ctx, NegativeHit)
-			return nil, NegativeHit, ErrNotFound
+			return nil, NegativeHit, c.resolve(ErrNotFound, nil)
 		}
 		var v T
-		if uErr := c.codec.Unmarshal(raw, &v); uErr == nil {
+		decErr := c.decodeRaw(raw, &v)
+		if decErr == nil {
 			c.metrics.recordOutcome(ctx, Hit)
-			return &v, Hit, nil
+			return &v, Hit, c.resolve(nil, nil)
 		}
-		// Corrupt/unreadable cached entry: fall through and reload as if it were a miss.
+		localErr = decErr
 	}
 	// Any store.Get error (including ErrStoreMiss) or an unmarshal failure is treated
 	// as a miss — a backend read error must not fail the request more than the DB does.
@@ -188,6 +197,7 @@ func (c *Cache[T]) GetByKey(ctx context.Context, key string, loader Loader[T]) (
 	type loadResult struct {
 		val       *T
 		populated bool
+		cacheErr  error
 	}
 	// doLoad records only load-event metrics (latency for every loader run,
 	// load_error on a transient failure). The request-outcome counters are
@@ -195,17 +205,15 @@ func (c *Cache[T]) GetByKey(ctx context.Context, key string, loader Loader[T]) (
 	// singleflight every deduped waiter counts the request it was served while
 	// these load-event metrics still count the single actual load.
 	doLoad := func() (any, error) {
-		start := time.Now()
-		val, lerr := loader(ctx)
-		c.metrics.recordLoadLatencySeconds(ctx, time.Since(start).Seconds())
+		val, lerr := c.runLoader(ctx, loader)
 		switch {
 		case errors.Is(lerr, ErrNotFound):
+			var wErr error
 			if c.opts.NegativeTTL > 0 {
-				if sErr := c.setValue(ctx, key, negativeMarker, c.negativeTTL()); sErr != nil {
-					return nil, ErrNotFound
-				}
+				wErr = c.writeRaw(ctx, key, negativeMarker, c.negativeTTL())
 			}
-			return nil, ErrNotFound
+			// The callback's own not-found error is returned, so the caller gets the database answer unchanged.
+			return &loadResult{cacheErr: wErr}, lerr
 		case lerr != nil:
 			c.metrics.recordLoadError(ctx)
 			return nil, lerr
@@ -214,12 +222,12 @@ func (c *Cache[T]) GetByKey(ctx context.Context, key string, loader Loader[T]) (
 			return nil, ErrNotFound
 		}
 
-		b, mErr := c.codec.Marshal(val)
-		if mErr != nil {
-			return &loadResult{val: val}, nil
+		b, eErr := c.encodeRaw(val)
+		if eErr != nil {
+			return &loadResult{val: val, cacheErr: eErr}, nil
 		}
-		if sErr := c.setValue(ctx, key, b, c.positiveTTL()); sErr != nil {
-			return &loadResult{val: val}, nil
+		if wErr := c.writeRaw(ctx, key, b, c.positiveTTL()); wErr != nil {
+			return &loadResult{val: val, cacheErr: wErr}, nil
 		}
 		return &loadResult{val: val, populated: true}, nil
 	}
@@ -232,87 +240,100 @@ func (c *Cache[T]) GetByKey(ctx context.Context, key string, loader Loader[T]) (
 		res, lerr = doLoad()
 	}
 
+	// Each caller joins its own read or decode failure with the populate failure that singleflight shared.
+	var shared error
+	if sharedRes, ok := res.(*loadResult); ok && sharedRes != nil {
+		shared = sharedRes.cacheErr
+	}
+	cacheErr := errors.Join(localErr, shared)
 	if errors.Is(lerr, ErrNotFound) {
 		// A fresh not-found folds into Loaded (the warm counterpart is
 		// NegativeHit, recorded on the fast path). Per caller: N deduped waiters
 		// each count the request they were served.
 		c.metrics.recordOutcome(ctx, Loaded)
-		return nil, Loaded, ErrNotFound
+		return nil, Loaded, c.resolve(lerr, cacheErr)
 	}
 	if lerr != nil {
 		// Transient load error: already metered as load_error inside doLoad;
 		// never counted as a served outcome.
-		return nil, Loaded, lerr
+		return nil, Loaded, c.resolve(lerr, cacheErr)
 	}
-	out, _ := res.(*loadResult) //nolint:not-an-error -- doLoad always returns *loadResult on nil error
+	out, ok := res.(*loadResult)
+	if !ok {
+		// doLoad returns a *loadResult whenever it returns no error, so this is unreachable; a missing
+		// result is treated as not found, never as a value.
+		return nil, Loaded, c.resolve(ErrNotFound, cacheErr)
+	}
 	if out.populated {
 		c.metrics.recordOutcome(ctx, Loaded)
-		return out.val, Loaded, nil
+		return out.val, Loaded, c.resolve(nil, cacheErr)
 	}
 	c.metrics.recordOutcome(ctx, LoadedNotCached)
-	return out.val, LoadedNotCached, nil
+	return out.val, LoadedNotCached, c.resolve(nil, cacheErr)
 }
 
 // PutByKey performs a write-through: it calls writer to persist the value to your
 // source of truth, then caches exactly the value writer returned. See Outcome
 // for the result modes.
 //
-// If writer fails, its error is returned unchanged and the cache is
-// untouched. If writer succeeds but returns a nil value, PutByKey returns
-// ErrNilWrite and the cache is untouched. If the cache-side write fails after
-// writer succeeded, PutByKey still returns the value with Outcome ==
-// WrittenNotCached — the real write already happened; only caching it
-// failed, and that must never look like a failed write to the caller.
+// The writer always runs. If it fails, its error is returned unchanged and the cache is untouched. A nil value
+// returns ErrNilWrite. If the cache write fails after the writer succeeded, the value is returned with Outcome
+// WrittenNotCached and an ErrCacheFailed error (nil when TolerateCacheErrors is set).
 //
 // writer is never deduplicated the way GetByKey's loader is: two concurrent PutByKey
 // calls for the same key are two distinct writes, and singleflight would
 // silently drop one of them.
 func (c *Cache[T]) PutByKey(ctx context.Context, key string, writer Writer[T]) (*T, Outcome, error) {
-	val, err := writer(ctx)
-	if err != nil {
-		return nil, Written, err
+	val, dbErr := c.runWriter(ctx, writer)
+	if dbErr != nil {
+		return nil, Written, c.resolve(dbErr, nil)
 	}
 	if val == nil {
-		return nil, Written, ErrNilWrite
+		return nil, Written, c.resolve(ErrNilWrite, nil)
 	}
-
-	b, mErr := c.codec.Marshal(val)
-	if mErr != nil {
-		c.metrics.recordOutcome(ctx, WrittenNotCached)
-		return val, WrittenNotCached, nil
+	b, cacheErr := c.encodeRaw(val)
+	if cacheErr == nil {
+		cacheErr = c.writeRaw(ctx, key, b, c.positiveTTL())
 	}
-	if sErr := c.setValue(ctx, key, b, c.positiveTTL()); sErr != nil {
+	if cacheErr != nil {
+		// The write already committed. Only caching it failed, so the value is still returned.
 		c.metrics.recordOutcome(ctx, WrittenNotCached)
-		return val, WrittenNotCached, nil
+		return val, WrittenNotCached, c.resolve(nil, cacheErr)
 	}
 	c.metrics.recordOutcome(ctx, Written)
-	return val, Written, nil
+	return val, Written, c.resolve(nil, nil)
 }
 
-// PutValueByKey writes a value you already hold directly into the cache — no
+// SetByKey writes a value you already hold directly into the cache — no
 // external write happens. Use this when you performed the real write
 // yourself and only need the cache updated to match it.
-func (c *Cache[T]) PutValueByKey(ctx context.Context, key string, val *T) error {
-	b, err := c.codec.Marshal(val)
-	if err != nil {
-		return err
+func (c *Cache[T]) SetByKey(ctx context.Context, key string, val *T) error {
+	b, err := c.encodeRaw(val)
+	if err == nil {
+		err = c.writeRaw(ctx, key, b, c.positiveTTL())
 	}
-	return c.setValue(ctx, key, b, c.positiveTTL())
+	return c.resolve(nil, err)
 }
 
-// EvictByKey deletes key (delete-on-write). It returns the delete error so the caller
-// can retry or alarm; the TTL backstop bounds staleness if it fails.
+// EvictByKey deletes key (delete-on-write). A failed delete returns an ErrCacheFailed error (nil when
+// TolerateCacheErrors is set); the TTL backstop bounds staleness either way.
 func (c *Cache[T]) EvictByKey(ctx context.Context, key string) error {
 	c.metrics.recordEvict(ctx, 1)
-	return c.deleteValue(ctx, key)
+	return c.resolve(nil, c.evictRaw(ctx, key))
 }
 
 // EvictManyByKey deletes several keys, joining any errors.
 func (c *Cache[T]) EvictManyByKey(ctx context.Context, keys ...string) error {
+	return c.resolve(nil, c.evictKeys(ctx, keys...))
+}
+
+// evictKeys records the eviction count and evicts each key. It returns the cache failures of the keys that
+// failed, joined, and it does not resolve them: the caller decides how they are reported.
+func (c *Cache[T]) evictKeys(ctx context.Context, keys ...string) error {
 	c.metrics.recordEvict(ctx, int64(len(keys)))
 	var errs []error
 	for _, key := range keys {
-		if err := c.deleteValue(ctx, key); err != nil {
+		if err := c.evictRaw(ctx, key); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -334,31 +355,30 @@ func (c *Cache[T]) EvictManyByKey(ctx context.Context, keys ...string) error {
 // Prefix eviction scans the keyspace on Redis. It is a rare bulk operation (for example, erasing
 // one tenant's data), never for the request hot path.
 func (c *Cache[T]) EvictByKeyPrefix(ctx context.Context, keyPrefix string) (int64, error) {
-	if keyPrefix == "" {
-		return 0, ErrEmptyKeyPrefix
+	if err := validateKeyPrefix(keyPrefix); err != nil {
+		return 0, c.resolve(err, nil)
 	}
-	if strings.Contains(keyPrefix, "*") {
-		return 0, ErrWildcardKeyPrefix
-	}
-	n, err := c.evictPrefix(ctx, keyPrefix)
+	n, err := c.evictPrefixRaw(ctx, keyPrefix)
 	if n > 0 {
 		c.metrics.recordEvict(ctx, n)
 	}
-	return n, err
+	// A store without prefix eviction is a contract error, returned bare. Other failures are cache failures.
+	if errors.Is(err, ErrPrefixEvictNotSupported) {
+		return n, c.resolve(err, nil)
+	}
+	return n, c.resolve(nil, err)
 }
 
-// evictPrefix routes a prefix eviction to the alias-group strategy or to the plain-cache store.
-func (c *Cache[T]) evictPrefix(ctx context.Context, keyPrefix string) (int64, error) {
-	if c.isAliasGroup {
-		if c.prefixAlias == nil {
-			return 0, ErrPrefixEvictNotSupported
-		}
-		return c.prefixAlias.EvictByPrimaryPrefix(ctx, keyPrefix)
+// validateKeyPrefix rejects a keyPrefix that would match every entry (empty) or that is a pattern
+// (contains '*'). Prefix eviction and its delete-callback variant both call it before any work.
+func validateKeyPrefix(keyPrefix string) error {
+	if keyPrefix == "" {
+		return ErrEmptyKeyPrefix
 	}
-	if c.prefixStore == nil {
-		return 0, ErrPrefixEvictNotSupported
+	if strings.Contains(keyPrefix, "*") {
+		return ErrWildcardKeyPrefix
 	}
-	return c.prefixStore.DeleteByPrefix(ctx, keyspace.NonAliasKeyPrefix(c.opts.Prefix, keyPrefix))
+	return nil
 }
 
 // GetManyByKey reads several keys in one batch: cache hits (and warm negative
@@ -366,8 +386,9 @@ func (c *Cache[T]) evictPrefix(ctx context.Context, keyPrefix string) (int64, er
 // are collected and loaded in ONE loadMissing call, then populated back into
 // the cache (with per-key downward jitter, on both the positive TTL and
 // NegativeTTL). Keys loadMissing does not return are negative-cached (when
-// NegativeTTL > 0) and omitted from the result map. Unlike GetByKey, GetManyByKey is
-// never deduplicated via singleflight.
+// NegativeTTL > 0) and omitted from the result map. A cache failure returns the
+// map together with an ErrCacheFailed error (nil when TolerateCacheErrors is set). A loader error is returned
+// unchanged and never matches ErrCacheFailed. Unlike GetByKey, GetManyByKey is never deduplicated via singleflight.
 func (c *Cache[T]) GetManyByKey(
 	ctx context.Context,
 	keys []string,
@@ -377,20 +398,19 @@ func (c *Cache[T]) GetManyByKey(
 		return map[string]*T{}, nil
 	}
 	uniq := c.dedupKeys(keys)
-	raw := c.readManyRaw(ctx, uniq)
-	result, missing := c.splitHitsAndMisses(ctx, uniq, raw)
+	raw, readErr := c.readManyRaw(ctx, uniq)
+	result, missing, decodeErr := c.splitHitsAndMisses(ctx, uniq, raw)
+	cacheErr := errors.Join(readErr, decodeErr)
 	if len(missing) == 0 {
-		return result, nil
+		return result, c.resolve(nil, cacheErr)
 	}
-	start := time.Now()
-	loaded, lErr := loadMissing(ctx, missing)
-	c.metrics.recordLoadLatencySeconds(ctx, time.Since(start).Seconds())
+	loaded, lErr := c.runLoadMissing(ctx, loadMissing, missing)
 	if lErr != nil {
 		c.metrics.recordLoadError(ctx)
-		return nil, fmt.Errorf("smartcache: GetMany load: %w", lErr)
+		return nil, c.resolve(fmt.Errorf("smartcache: GetMany load: %w", lErr), cacheErr)
 	}
-	c.populateLoaded(ctx, missing, loaded, result)
-	return result, nil
+	populateErr := c.populateLoaded(ctx, missing, loaded, result)
+	return result, c.resolve(nil, errors.Join(cacheErr, populateErr))
 }
 
 // dedupKeys returns the unique logical keys in order.
@@ -407,40 +427,12 @@ func (c *Cache[T]) dedupKeys(keys []string) []string {
 	return out
 }
 
-// readManyRaw reads each logical key's raw bytes. A non-alias cache with a batch store uses one
-// MGET; alias caches (no batch alias read) and non-batch stores fall back to per-key getValue. A
-// read error is treated as a miss (never fails the request), matching Get.
-func (c *Cache[T]) readManyRaw(ctx context.Context, keys []string) map[string][]byte {
-	out := make(map[string][]byte, len(keys))
-	if !c.isAliasGroup && c.batch != nil {
-		full := make([]string, len(keys))
-		fullToLogical := make(map[string]string, len(keys))
-		for i, k := range keys {
-			fk := c.fullKey(k)
-			full[i] = fk
-			fullToLogical[fk] = k
-		}
-		got, bErr := c.batch.GetMany(ctx, full)
-		if bErr != nil {
-			return out
-		}
-		for fk, b := range got {
-			out[fullToLogical[fk]] = b
-		}
-		return out
-	}
-	for _, k := range keys {
-		if b, gErr := c.getValue(ctx, k); gErr == nil {
-			out[k] = b
-		}
-	}
-	return out
-}
-
-// splitHitsAndMisses classifies each logical key: hit (added to result), negative hit (metered,
-// omitted), or miss (absent or corrupt — appended to missing).
-func (c *Cache[T]) splitHitsAndMisses(ctx context.Context, keys []string, raw map[string][]byte) (result map[string]*T, missing []string) {
+// splitHitsAndMisses classifies each logical key: hit (added to result), negative hit (metered and
+// omitted), or miss (absent, or not decodable, and appended to missing). A decode failure is also
+// returned as a cache failure.
+func (c *Cache[T]) splitHitsAndMisses(ctx context.Context, keys []string, raw map[string][]byte) (result map[string]*T, missing []string, err error) {
 	result = make(map[string]*T, len(keys))
+	var decodeErrs []error
 	for _, k := range keys {
 		b, ok := raw[k]
 		if !ok {
@@ -452,32 +444,34 @@ func (c *Cache[T]) splitHitsAndMisses(ctx context.Context, keys []string, raw ma
 			continue
 		}
 		var v T
-		if uErr := c.codec.Unmarshal(b, &v); uErr != nil {
+		if dErr := c.decodeRaw(b, &v); dErr != nil {
+			decodeErrs = append(decodeErrs, dErr)
 			missing = append(missing, k)
 			continue
 		}
 		result[k] = &v
 		c.metrics.recordOutcome(ctx, Hit)
 	}
-	return result, missing
+	return result, missing, errors.Join(decodeErrs...)
 }
 
 // populateLoaded merges loadMissing's result into result and populates the
 // cache: a key found in loaded is cached under positiveTTL; a key absent (or
 // nil) is negative-cached under NegativeTTL when enabled, and is never added
 // to result either way.
-func (c *Cache[T]) populateLoaded(ctx context.Context, missing []string, loaded, result map[string]*T) {
+func (c *Cache[T]) populateLoaded(ctx context.Context, missing []string, loaded, result map[string]*T) error {
+	var errs []error
 	for _, origKey := range missing {
 		v, ok := loaded[origKey]
 		if ok && v != nil {
 			result[origKey] = v
-			b, mErr := c.codec.Marshal(v)
-			if mErr != nil {
-				c.metrics.recordOutcome(ctx, LoadedNotCached)
-				continue
+			b, eErr := c.encodeRaw(v)
+			if eErr == nil {
+				eErr = c.writeRaw(ctx, origKey, b, c.positiveTTL())
 			}
-			if sErr := c.setValue(ctx, origKey, b, c.positiveTTL()); sErr != nil {
+			if eErr != nil {
 				c.metrics.recordOutcome(ctx, LoadedNotCached)
+				errs = append(errs, eErr)
 				continue
 			}
 			c.metrics.recordOutcome(ctx, Loaded)
@@ -486,13 +480,15 @@ func (c *Cache[T]) populateLoaded(ctx context.Context, missing []string, loaded,
 		// Not found in the source of truth: negative-cache when enabled, but
 		// never add it to the result map either way.
 		if c.opts.NegativeTTL > 0 {
-			if sErr := c.setValue(ctx, origKey, negativeMarker, c.negativeTTL()); sErr != nil {
+			if wErr := c.writeRaw(ctx, origKey, negativeMarker, c.negativeTTL()); wErr != nil {
 				c.metrics.recordOutcome(ctx, LoadedNotCached)
+				errs = append(errs, wErr)
 				continue
 			}
 		}
 		c.metrics.recordOutcome(ctx, Loaded)
 	}
+	return errors.Join(errs...)
 }
 
 // uniqueKeyOf derives the cache key from a value's CacheUniqueKey(). Returns ErrNilWrite when the
@@ -516,39 +512,44 @@ func (c *Cache[T]) uniqueKeyOf(val *T) (string, error) {
 // Put is the value-derived write-through: it runs writer, derives the key from the returned
 // value's CacheUniqueKey(), then caches it. If the writer committed but the key is underivable
 // (T is not UniqueKeyed, or CacheUniqueKey() is empty), it returns the value with WrittenNotCached
-// and ErrNotUniqueKeyed — the committed write is never reported as a failed write to the caller.
+// and an ErrCacheFailed error that also matches ErrNotUniqueKeyed.
 func (c *Cache[T]) Put(ctx context.Context, writer Writer[T]) (*T, Outcome, error) {
-	val, err := writer(ctx)
-	if err != nil {
-		return nil, Written, err
+	val, dbErr := c.runWriter(ctx, writer)
+	if dbErr != nil {
+		return nil, Written, c.resolve(dbErr, nil)
 	}
 	if val == nil {
-		return nil, Written, ErrNilWrite
+		return nil, Written, c.resolve(ErrNilWrite, nil)
 	}
 	key, kErr := c.uniqueKeyOf(val)
 	if kErr != nil {
-		// The real write already committed; an underivable key means we cannot cache the
-		// value, but a committed write must never look like a failed write to the caller.
+		// The write has already committed, so the value is returned with WrittenNotCached. The key failure is
+		// tagged as a cache failure, and it also matches the underlying key error.
 		c.metrics.recordOutcome(ctx, WrittenNotCached)
-		return val, WrittenNotCached, kErr
+		return val, WrittenNotCached, c.resolve(nil, cacheFailure("key", kErr))
 	}
+	// PutByKey resolves its own error, so the delegated result is returned as is.
 	return c.PutByKey(ctx, key, func(context.Context) (*T, error) { return val, nil })
 }
 
-// PutValue is the value-derived direct write: it derives the key from val.CacheUniqueKey().
-func (c *Cache[T]) PutValue(ctx context.Context, val *T) error {
+// Set is the value-derived direct write: it derives the key from val.CacheUniqueKey(). A nil value or an
+// underivable key is an argument error, and nothing is written.
+func (c *Cache[T]) Set(ctx context.Context, val *T) error {
 	key, err := c.uniqueKeyOf(val)
 	if err != nil {
-		return err
+		return c.resolve(err, nil)
 	}
-	return c.PutValueByKey(ctx, key, val)
+	// SetByKey resolves its own error, so the delegated result is returned as is.
+	return c.SetByKey(ctx, key, val)
 }
 
-// Evict is the value-derived delete: it derives the key from val.CacheUniqueKey().
+// Evict is the value-derived delete: it derives the key from val.CacheUniqueKey(). A nil value or an
+// underivable key is an argument error, and nothing is evicted.
 func (c *Cache[T]) Evict(ctx context.Context, val *T) error {
 	key, err := c.uniqueKeyOf(val)
 	if err != nil {
-		return err
+		return c.resolve(err, nil)
 	}
+	// EvictByKey resolves its own error, so the delegated result is returned as is.
 	return c.EvictByKey(ctx, key)
 }

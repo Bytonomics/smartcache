@@ -60,20 +60,6 @@ func (s *scanFake) Eval(ctx context.Context, script string, keys []string, args 
 	return cmd
 }
 
-// delRecorder embeds *fakeConn and records every Del key. It does not implement
-// redisstore.KeyScanner, so it stands in for a connection that cannot scan keys.
-type delRecorder struct {
-	*fakeConn
-	dels []string
-}
-
-func (d *delRecorder) Del(ctx context.Context, keys ...string) *redis.IntCmd {
-	d.dels = append(d.dels, keys...)
-	cmd := redis.NewIntCmd(ctx)
-	cmd.SetVal(int64(len(keys)))
-	return cmd
-}
-
 // scanPage is one SCAN reply: its keys, the cursor it returns, and an optional error.
 type scanPage struct {
 	keys []string
@@ -275,24 +261,6 @@ func TestDeleteByPrefix_Errors(t *testing.T) {
 	}
 }
 
-func TestDeleteByPrefix_ConnWithoutScanKeys(t *testing.T) {
-	rc := &delRecorder{fakeConn: &fakeConn{}}
-	st, ok := redisstore.New(rc).(smartcache.PrefixCacheStore)
-	if !ok {
-		t.Fatal("redisstore must implement smartcache.PrefixCacheStore")
-	}
-	n, err := st.DeleteByPrefix(context.Background(), "bc::user::")
-	if !errors.Is(err, smartcache.ErrPrefixEvictNotSupported) {
-		t.Errorf("err = %v, want ErrPrefixEvictNotSupported", err)
-	}
-	if n != 0 {
-		t.Errorf("count = %d, want 0", n)
-	}
-	if len(rc.dels) != 0 {
-		t.Errorf("dels = %v, want none", rc.dels)
-	}
-}
-
 // aliasFixture holds the key shapes of one alias mode for the "user" namespace. The scan patterns are
 // written out literally so the tests pin the exact glob that reaches Redis.
 type aliasFixture struct {
@@ -429,24 +397,6 @@ func TestEvictByPrimaryPrefix(t *testing.T) {
 				assertEvictions(t, &f, &tc, fc)
 			})
 		}
-	}
-}
-
-func TestEvictByPrimaryPrefix_ConnWithoutScanKeys(t *testing.T) {
-	for _, f := range aliasFixtures() {
-		t.Run(f.name, func(t *testing.T) {
-			fc := &fakeConn{}
-			n, err := prefixOps(t, fc, f.mode).EvictByPrimaryPrefix(context.Background(), "app-1::")
-			if !errors.Is(err, smartcache.ErrPrefixEvictNotSupported) {
-				t.Errorf("err = %v, want ErrPrefixEvictNotSupported", err)
-			}
-			if n != 0 {
-				t.Errorf("count = %d, want 0", n)
-			}
-			if len(fc.evalCalls) != 0 {
-				t.Errorf("evictions = %d, want none", len(fc.evalCalls))
-			}
-		})
 	}
 }
 

@@ -94,15 +94,17 @@ func newMeterProvider(ctx context.Context, r *resolvedOTLP) (*sdkmetric.MeterPro
 // valid "telemetry disabled" value: every record method returns immediately on a
 // nil receiver.
 type cacheMetrics struct {
-	hit              metric.Int64Counter
-	loaded           metric.Int64Counter
-	loadedNotCached  metric.Int64Counter
-	negativeHit      metric.Int64Counter
-	loadError        metric.Int64Counter
-	written          metric.Int64Counter
-	writtenNotCached metric.Int64Counter
-	evict            metric.Int64Counter
-	loadLatency      metric.Float64Histogram
+	hit               metric.Int64Counter
+	loaded            metric.Int64Counter
+	loadedNotCached   metric.Int64Counter
+	negativeHit       metric.Int64Counter
+	loadError         metric.Int64Counter
+	written           metric.Int64Counter
+	writtenNotCached  metric.Int64Counter
+	deleted           metric.Int64Counter
+	deletedNotEvicted metric.Int64Counter
+	evict             metric.Int64Counter
+	loadLatency       metric.Float64Histogram
 }
 
 // newCacheMetrics builds the instrument set for a cache named name. Callers
@@ -135,6 +137,12 @@ func newCacheMetrics(meter metric.Meter, name string) (*cacheMetrics, error) {
 	if m.writtenNotCached, err = meter.Int64Counter("smartcache." + name + ".written_not_cached"); err != nil {
 		return nil, err
 	}
+	if m.deleted, err = meter.Int64Counter("smartcache." + name + ".deleted"); err != nil {
+		return nil, err
+	}
+	if m.deletedNotEvicted, err = meter.Int64Counter("smartcache." + name + ".deleted_not_evicted"); err != nil {
+		return nil, err
+	}
 	if m.evict, err = meter.Int64Counter("smartcache." + name + ".evict"); err != nil {
 		return nil, err
 	}
@@ -163,6 +171,10 @@ func (m *cacheMetrics) recordOutcome(ctx context.Context, o Outcome) {
 		m.written.Add(ctx, 1)
 	case WrittenNotCached:
 		m.writtenNotCached.Add(ctx, 1)
+	case Deleted:
+		m.deleted.Add(ctx, 1)
+	case DeletedNotEvicted:
+		m.deletedNotEvicted.Add(ctx, 1)
 	default:
 	}
 }

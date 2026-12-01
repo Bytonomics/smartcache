@@ -232,8 +232,8 @@ func TestGet_PopulateFailure_NonFatal(t *testing.T) {
 	ctx := context.Background()
 	val, outcome, err := c.GetByKey(ctx, "k", loader)
 
-	if err != nil {
-		t.Errorf("Get with store Set failure: got error %v, want nil", err)
+	if !errors.Is(err, smartcache.ErrCacheFailed) {
+		t.Errorf("Get with store Set failure: got error %v, want ErrCacheFailed", err)
 	}
 	if val == nil || val.N != 3 {
 		t.Errorf("Get value: got %v, want N=3", val)
@@ -279,8 +279,8 @@ func TestEvictMany_JoinsErrors(t *testing.T) {
 	}
 }
 
-// TestPutValue_ThenHit verifies PutValue populates cache and is served on next Get.
-func TestPutValue_ThenHit(t *testing.T) {
+// TestSet_ThenHit verifies Set populates cache and is served on next Get.
+func TestSet_ThenHit(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -292,10 +292,10 @@ func TestPutValue_ThenHit(t *testing.T) {
 
 	ctx := context.Background()
 
-	// PutValue a value directly
-	err = c.PutValueByKey(ctx, "k", &sample{N: 9})
+	// Set a value directly
+	err = c.SetByKey(ctx, "k", &sample{N: 9})
 	if err != nil {
-		t.Fatalf("PutValue failed: %v", err)
+		t.Fatalf("Set failed: %v", err)
 	}
 
 	// Get with a loader that should not be called
@@ -305,7 +305,7 @@ func TestPutValue_ThenHit(t *testing.T) {
 
 	val, outcome, err := c.GetByKey(ctx, "k", loader)
 	if err != nil {
-		t.Fatalf("Get after PutValue failed: %v", err)
+		t.Fatalf("Get after Set failed: %v", err)
 	}
 	if val == nil || val.N != 9 {
 		t.Errorf("Get value: got %v, want N=9", val)
@@ -467,8 +467,8 @@ func TestPut_PopulateFailure_NonFatal(t *testing.T) {
 	}
 
 	val, outcome, err := c.PutByKey(ctx, "k", writer)
-	if err != nil {
-		t.Errorf("Put with store Set failure: got error %v, want nil", err)
+	if !errors.Is(err, smartcache.ErrCacheFailed) {
+		t.Errorf("Put with store Set failure: got error %v, want ErrCacheFailed", err)
 	}
 	if val == nil || val.N != 5 {
 		t.Errorf("Put value: got %v, want N=5", val)
@@ -682,9 +682,9 @@ type uniqueKeyedSample struct {
 
 func (s uniqueKeyedSample) CacheUniqueKey() string { return s.ID }
 
-// testUniqueKeyedPutValueThenGetByKey verifies PutValue(ctx, val) caches a UniqueKeyed
+// testUniqueKeyedSetThenGetByKey verifies Set(ctx, val) caches a UniqueKeyed
 // value under its derived key, readable back via GetByKey.
-func testUniqueKeyedPutValueThenGetByKey(t *testing.T) {
+func testUniqueKeyedSetThenGetByKey(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -697,8 +697,8 @@ func testUniqueKeyedPutValueThenGetByKey(t *testing.T) {
 	ctx := context.Background()
 	val := &uniqueKeyedSample{ID: "key1", N: 42}
 
-	if err := c.PutValue(ctx, val); err != nil {
-		t.Fatalf("PutValue failed: %v", err)
+	if err := c.Set(ctx, val); err != nil {
+		t.Fatalf("Set failed: %v", err)
 	}
 
 	loader := func(ctx context.Context) (*uniqueKeyedSample, error) {
@@ -774,8 +774,8 @@ func testUniqueKeyedEvictRemovesEntry(t *testing.T) {
 	ctx := context.Background()
 	val := &uniqueKeyedSample{ID: "key3", N: 77}
 
-	if err := c.PutValue(ctx, val); err != nil {
-		t.Fatalf("PutValue failed: %v", err)
+	if err := c.Set(ctx, val); err != nil {
+		t.Fatalf("Set failed: %v", err)
 	}
 	if err := c.Evict(ctx, val); err != nil {
 		t.Fatalf("Evict failed: %v", err)
@@ -795,9 +795,9 @@ func testUniqueKeyedEvictRemovesEntry(t *testing.T) {
 	}
 }
 
-// testNotUniqueKeyedPutValueReturnsError verifies PutValue(ctx, val) returns
+// testNotUniqueKeyedSetReturnsError verifies Set(ctx, val) returns
 // ErrNotUniqueKeyed when T does not implement UniqueKeyed.
-func testNotUniqueKeyedPutValueReturnsError(t *testing.T) {
+func testNotUniqueKeyedSetReturnsError(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -810,8 +810,8 @@ func testNotUniqueKeyedPutValueReturnsError(t *testing.T) {
 	ctx := context.Background()
 	val := &sample{N: 42}
 
-	if err := c.PutValue(ctx, val); !errors.Is(err, smartcache.ErrNotUniqueKeyed) {
-		t.Errorf("PutValue: got %v, want ErrNotUniqueKeyed", err)
+	if err := c.Set(ctx, val); !errors.Is(err, smartcache.ErrNotUniqueKeyed) {
+		t.Errorf("Set: got %v, want ErrNotUniqueKeyed", err)
 	}
 }
 
@@ -867,7 +867,7 @@ func testNotUniqueKeyedEvictReturnsError(t *testing.T) {
 }
 
 // TestValueDerivedMethods_PutAndEvict verifies the new value-derived methods:
-// Put(ctx, writer), PutValue(ctx, val), and Evict(ctx, val) work correctly
+// Put(ctx, writer), Set(ctx, val), and Evict(ctx, val) work correctly
 // for types implementing UniqueKeyed, and return ErrNotUniqueKeyed for types
 // that do not implement UniqueKeyed.
 func TestValueDerivedMethods_PutAndEvict(t *testing.T) {
@@ -875,10 +875,10 @@ func TestValueDerivedMethods_PutAndEvict(t *testing.T) {
 		name string
 		fn   func(t *testing.T)
 	}{
-		{name: "UniqueKeyed_PutValue_ThenGetByKey", fn: testUniqueKeyedPutValueThenGetByKey},
+		{name: "UniqueKeyed_Set_ThenGetByKey", fn: testUniqueKeyedSetThenGetByKey},
 		{name: "UniqueKeyed_Put_WriterSuccess", fn: testUniqueKeyedPutWriterSuccess},
 		{name: "UniqueKeyed_Evict_RemovesEntry", fn: testUniqueKeyedEvictRemovesEntry},
-		{name: "NotUniqueKeyed_PutValue_ReturnsError", fn: testNotUniqueKeyedPutValueReturnsError},
+		{name: "NotUniqueKeyed_Set_ReturnsError", fn: testNotUniqueKeyedSetReturnsError},
 		{name: "NotUniqueKeyed_Put_ReturnsError", fn: testNotUniqueKeyedPutReturnsError},
 		{name: "NotUniqueKeyed_Evict_ReturnsError", fn: testNotUniqueKeyedEvictReturnsError},
 	}

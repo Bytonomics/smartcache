@@ -38,7 +38,7 @@ func (o *memAliasOps) GetValue(ctx context.Context, primary string) ([]byte, err
 	return cloneBytes(e.val), nil
 }
 
-func (o *memAliasOps) PutValue(ctx context.Context, primary string, val []byte, ttl time.Duration) error {
+func (o *memAliasOps) SetValue(ctx context.Context, primary string, val []byte, ttl time.Duration) error {
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
 	o.writeValueLocked(primary, val, ttl)
@@ -46,7 +46,7 @@ func (o *memAliasOps) PutValue(ctx context.Context, primary string, val []byte, 
 	return nil
 }
 
-func (o *memAliasOps) PutByAlias(ctx context.Context, primary string, ref smartcache.AliasRef, val []byte, ttl time.Duration) error {
+func (o *memAliasOps) SetByAlias(ctx context.Context, primary string, ref smartcache.AliasRef, val []byte, ttl time.Duration) error {
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
 	o.writeValueLocked(primary, val, ttl)

@@ -221,10 +221,10 @@ const (
 // miss (absent, or a Sharded validate-on-read mismatch) is signalled by ErrStoreMiss.
 type AliasOps interface {
 	GetValue(ctx context.Context, primary string) ([]byte, error)
-	PutValue(ctx context.Context, primary string, val []byte, ttl time.Duration) error
+	SetValue(ctx context.Context, primary string, val []byte, ttl time.Duration) error
 	EvictByPrimary(ctx context.Context, primary string) error
 	GetByAlias(ctx context.Context, ref AliasRef) ([]byte, error)
-	PutByAlias(ctx context.Context, primary string, ref AliasRef, val []byte, ttl time.Duration) error
+	SetByAlias(ctx context.Context, primary string, ref AliasRef, val []byte, ttl time.Duration) error
 	EvictByAlias(ctx context.Context, ref AliasRef) error
 }
 
@@ -372,12 +372,12 @@ Every operation is **one atomic Lua script on the `{ns}` slot** (this is Section
 restated here for side-by-side comparison). Value, members HASH, and pointers all share the
 `{ns}` hash-tag, so they land on the same cluster node.
 
-- **One-per-field replace** (via `PutByAlias`): `HGET` the old alias value, `DEL` the old
+- **One-per-field replace** (via `SetByAlias`): `HGET` the old alias value, `DEL` the old
   pointer, `SET` the new pointer, `HSET` the new field.
 - **Cross-primary steal** (e.g., email moves from user 5 to user 99): `GET` the old pointer from
   `bc:grp:{ns}:email:...`, `HDEL` that field from the old primary's members HASH
   (`bc:memb:{ns}:5`).
-- **TTL refresh** (on primary `PutByKey`/`PutValueByKey`): `PEXPIRE` the members HASH and every pointer key
+- **TTL refresh** (on primary `PutByKey`/`SetByKey`): `PEXPIRE` the members HASH and every pointer key
   (fetched via `HGETALL` members).
 
 All in one script, no race window.
@@ -387,7 +387,7 @@ All in one script, no race window.
 Value and members mutate atomically in a **record-slot Lua** (`{ns:pk}`); reverse pointers are
 best-effort on their own **pointer-slot Lua or plain `SET`** (`{ns:field:value}`).
 
-- **`PutByAlias`** (write/reassign): one record-slot Lua sets the value and `HSET`s the field in
+- **`SetByAlias`** (write/reassign): one record-slot Lua sets the value and `HSET`s the field in
   the members HASH, both atomically; then a **best-effort, unconditional** `SET` writes the new
   reverse pointer on its own slot. Unlike `AliasColocated`, this does **not** look up and delete
   a stale same-field pointer left behind by a prior value (e.g. the old slug's pointer) — doing
@@ -396,7 +396,7 @@ best-effort on their own **pointer-slot Lua or plain `SET`** (`{ns:field:value}`
   the old primary key, but any read through it fails the `HGET members[field] == value` check
   below (the record's members HASH now holds the new value), so it reports a validated miss. It
   is removed lazily — by a later `EvictByPrimary`'s compare-and-delete pass on that primary, or
-  by its own TTL — whichever happens first. (Verified directly against `shardedOps.PutByAlias`
+  by its own TTL — whichever happens first. (Verified directly against `shardedOps.SetByAlias`
   and `record_put.lua`: neither performs a lookup or delete of a prior alias value.)
 - **`GetByAlias`** (2 hops): `GET` the reverse pointer on its own slot → learn the `pk`, then a
   record-slot Lua that returns the value **only if** `HGET members[field] == value`
@@ -447,7 +447,7 @@ its siblings still resolve. That is the exact inconsistency aliasing is meant to
 The jittered TTL is computed **once per grouped write** and reused, byte-identical, for the
 value key, every pointer key, and the members index. It is **never** re-jittered per key. This
 is a hard rule, carried as the explicit `ttl time.Duration` parameter on every `AliasOps` write
-method (`PutValue`, `PutByAlias`) (Section 5) — computed once by `Cache[T]` before it delegates,
+method (`SetValue`, `SetByAlias`) (Section 5) — computed once by `Cache[T]` before it delegates,
 then applied verbatim to every key that call touches: `AliasColocated`'s single Lua write, or
 `AliasSharded`'s record-slot Lua plus its best-effort reverse-pointer write (Section 7).
 
@@ -526,14 +526,14 @@ pointer and orphan the old one, which then lingers and resolves to the record fo
 
 ### Solution — diff-and-clean inside the Lua write (AliasColocated); validate-on-read (AliasSharded)
 
-Under `AliasColocated`, `PutByAlias` diffs the requested alias field against what the members
+Under `AliasColocated`, `SetByAlias` diffs the requested alias field against what the members
 index already holds (one alias per field per primary — Decisions log D11a): re-registering a
 field replaces its old pointer. It also handles cross-primary steal — if the alias already
 belonged to a different primary, it is removed from that primary's members index — so a later
 evict there cannot delete a pointer another record now owns. All of this happens inside the
 same atomic Lua on the `{ns}` slot (Section 6). No stale pointer survives.
 
-`AliasSharded` (Section 7) takes a different, weaker-but-safe approach: `PutByAlias` does **not**
+`AliasSharded` (Section 7) takes a different, weaker-but-safe approach: `SetByAlias` does **not**
 proactively diff or delete a stale same-field pointer — doing so would need a second cross-slot
 round trip inside what is otherwise a single-slot atomic write. Instead, correctness is kept by
 validate-on-read: a stale pointer always resolves to a validated miss, never a wrong value, so
@@ -565,14 +565,14 @@ as the application first needs it — one that runs a writer, one for a value al
   // that resolves to it. Call it again, per alias, as new lookup paths appear.
   func (c *Cache[T]) PutAliased(ctx context.Context, primaryKey string, alias AliasRef, writer Writer[T]) (*T, Outcome, error)
 
-  // PutAliasedValue is PutAliased's cache-warming twin: the caller already holds the
+  // SetAliased is PutAliased's cache-warming twin: the caller already holds the
   // value (e.g. just wrote it to the source of truth) and only wants the alias registered,
   // without re-running a writer.
-  func (c *Cache[T]) PutAliasedValue(ctx context.Context, primaryKey string, alias AliasRef, val *T) error
+  func (c *Cache[T]) SetAliased(ctx context.Context, primaryKey string, alias AliasRef, val *T) error
   ```
 - **Alias access is explicit, via `AliasRef`, on separate methods — not by overloading a
-  single string key.** `GetByKey`, `PutByKey`, `PutValueByKey`, and `EvictByKey` keep taking the
-  **primary key only** (the value-derived `Put`/`PutValue`/`Evict` derive that key from
+  single string key.** `GetByKey`, `PutByKey`, `SetByKey`, and `EvictByKey` keep taking the
+  **primary key only** (the value-derived `Put`/`Set`/`Evict` derive that key from
   `CacheUniqueKey()`); a distinct `AliasRef`-typed method exists for the alias side of each:
   ```go
   func (c *Cache[T]) GetByAlias(ctx context.Context, alias AliasRef, loader Loader[T]) (*T, Outcome, error)
@@ -581,7 +581,7 @@ as the application first needs it — one that runs a writer, one for a value al
   This avoids parsing a single string key to decide "is this a primary or an alias" — a scheme
   that breaks if a primary or an alias value ever contains the field separator. Both directions
   still cascade the whole group: `EvictByAlias` deletes the value key and cleans every pointer +
-  the members index, exactly as a primary `EvictByKey` does; `PutByKey`/`PutValueByKey` on the primary
+  the members index, exactly as a primary `EvictByKey` does; `PutByKey`/`SetByKey` on the primary
   update the one shared value, so every alias sees the new value on its next read.
 
 - **`GetByAlias` is read-through, via `UniqueKeyed`.** On a miss it runs `loader`, exactly like
@@ -595,8 +595,8 @@ as the application first needs it — one that runs a writer, one for a value al
   registers this alias for it — the same rebuild `PutAliased` would perform, done automatically
   on a cold alias read.
 
-  There is therefore **no** `UpdateAliased` — a plain `PutByKey`/`PutValueByKey` on the primary already
-  updates every alias's view. `PutAliased`/`PutAliasedValue`/`GetByAlias`/`EvictByAlias` are the
+  There is therefore **no** `UpdateAliased` — a plain `PutByKey`/`SetByKey` on the primary already
+  updates every alias's view. `PutAliased`/`SetAliased`/`GetByAlias`/`EvictByAlias` are the
   four alias-specific additions; every other method on `Cache[T]` is unchanged.
 
 ---
@@ -619,7 +619,7 @@ process:
   Section 7), never its behavior.
 - That implementation is guarded by `memstore`'s **existing mutex** — atomic within the process,
   consistent with everything `memstore` already promises. It always performs the full
-  diff-and-clean + cross-primary-steal cleanup on `PutByAlias` (Section 11's `AliasColocated`
+  diff-and-clean + cross-primary-steal cleanup on `SetByAlias` (Section 11's `AliasColocated`
   behavior) and always validates on `GetByAlias` (Section 7's `AliasSharded` behavior) — there is
   no cross-slot cost to being both proactive and validating in a single process, so `memstore` is
   simply the strict combination of both strategies' safety properties.
@@ -669,7 +669,7 @@ plus a best-effort pointer write) differ.
 
 1. Run `writer` → value; marshal once.
 2. Compute the jittered TTL once.
-3. `PutByAlias`: set `bc:{user}:5` = value; set `bc:grp:{user}:email:foo@bar.com` = `5`;
+3. `SetByAlias`: set `bc:{user}:5` = value; set `bc:grp:{user}:email:foo@bar.com` = `5`;
  `HSET bc:memb:{user}:5 email foo@bar.com`; one-per-field replace / cross-primary steal cleanup
  as needed — all under the one TTL.
 
@@ -678,16 +678,16 @@ plus a best-effort pointer write) differ.
 1. `GetByAlias(bc:grp:{user}:email:foo@bar.com)` → reads the pointer to learn primary `5`,
  rebuilds `bc:{user}:5`, reads it → value (or either link gone → `ErrStoreMiss` → treated as a miss).
 2. On a miss: run the caller's loader, read `CacheUniqueKey()` off the result, then
- `PutByAlias` to write the value and register this alias — the same rebuild `PutAliased`
+ `SetByAlias` to write the value and register this alias — the same rebuild `PutAliased`
  performs, done automatically.
 
 **Get("5")** (primary read)
 
 1. `GET bc:{user}:5` → value directly. No pointer step.
 
-**Put("5", writer)** / **PutValue("5", val)** (update through the primary)
+**Put("5", writer)** / **Set("5", val)** (update through the primary)
 
-1. Resolve to the value key (`bc:{user}:5`); write via `PutByAlias` with no pointer (primary-only
+1. Resolve to the value key (`bc:{user}:5`); write via `SetByAlias` with no pointer (primary-only
  write), which still refreshes every existing group key's TTL.
 2. Every alias now resolves to the new value on its next read.
 
@@ -712,22 +712,22 @@ plus a best-effort pointer write) differ.
 | D2  | Pointer stores the full value key, not a bare primary                               | Resolver reads the value key verbatim; no reconstruction assumptions.                                       |
 | D3  | Two indexes: pointer (lookup) + members index (cleanup + validate-on-read)          | Redis cannot answer primary→aliases without a SCAN; the members index is the inverse index.                 |
 | D4  | Lua / Redis Function for the grouped path                                           | Only Lua does read-branch-delete-many atomically without a WATCH retry loop.                                |
-| D5  | `AliasCacheStore` optional interface is a **factory**, `AliasGroup(ns, mode) AliasOps`, comma-ok at `RegisterAliasGroup`; `AliasOps`'s method names (`GetValue`/`PutValue`/`EvictByPrimary`/`GetByAlias`/`PutByAlias`/`EvictByAlias`) mirror `CacheStore`'s own verb style | Mirrors the shipped `BatchCacheStore` precedent; keeps `Cache[T]` backend-agnostic and free of any key-building; a factory (not a fixed pre-built-key struct) is what lets one interface serve two slot-placement strategies (D16). |
+| D5  | `AliasCacheStore` optional interface is a **factory**, `AliasGroup(ns, mode) AliasOps`, comma-ok at `RegisterAliasGroup`; `AliasOps`'s method names (`GetValue`/`SetValue`/`EvictByPrimary`/`GetByAlias`/`SetByAlias`/`EvictByAlias`) mirror `CacheStore`'s own verb style | Mirrors the shipped `BatchCacheStore` precedent; keeps `Cache[T]` backend-agnostic and free of any key-building; a factory (not a fixed pre-built-key struct) is what lets one interface serve two slot-placement strategies (D16). |
 | D6  | Hash-tag `{ns}` on **all** keys of an `AliasColocated` entity — value, pointer, members | Co-locates the whole group on one slot → the entire grouped op is one atomic Lua. Price: that entity's values are pinned to one cluster node (no horizontal spread) — this is what D16's `AliasSharded` mode exists to avoid for large/hot entities. Non-aliasing caches keep un-tagged, distributing value keys. |
 | D7  | One jittered TTL per grouped write, applied to every key                            | Prevents desynchronized expiry within a group.                                                              |
 | D8  | Opt-in by dedicated constructor `RegisterAliasGroup` (not a flag); one group per cache; group namespace auto-derived from the cache name; panics if store lacks `AliasCacheStore` OR `T` is not `UniqueKeyed` | Constructor choice is the opt-in; non-aliasing caches keep the untouched fast path; misconfig crashes at init, not at first alias read. |
 | D9  | Bloom filter deferred; pure optimization, no correctness role                       | Lua path is correct alone and handles non-grouped keys gracefully.                                          |
 | D10 | Diff-and-clean stale pointers inside the Lua write (`AliasColocated`; see D18 for `AliasSharded`'s different, lazy approach) | Satisfies the "no leaks / clean all metadata" requirement on reassignment.                                  |
-| D11 | One alias per `PutAliased`/`PutAliasedValue` call; lazy; `PutAliasedValue` is the value-held twin of `PutAliased` (no writer re-run) | Writers don't need to know the full alias set; aliases appear as paths do; avoids a redundant load when the caller already holds the value. |
-| D11a | One alias per field per primary — re-registering a field replaces its old pointer (not additive) | Matches single-valued identity fields (one email, one slug); gives `PutByAlias` a well-defined diff to clean on reassignment (Section 11). |
-| D12 | Alias access is **explicit**, via `AliasRef`-typed methods (`GetByAlias`, `EvictByAlias`) — not by overloading `GetByKey`/`EvictByKey` to accept "any key, primary or alias" | A single string key can't safely distinguish primary from alias if either value contains the field separator; explicit methods have no such ambiguity. `PutByKey`/`PutValueByKey`/`EvictByKey` keep taking only the primary key (the value-derived `Put`/`PutValue`/`Evict` derive it from `CacheUniqueKey()`); there is no `UpdateAliased` because a primary `PutByKey`/`PutValueByKey` already updates every alias's view. |
+| D11 | One alias per `PutAliased`/`SetAliased` call; lazy; `SetAliased` is the value-held twin of `PutAliased` (no writer re-run) | Writers don't need to know the full alias set; aliases appear as paths do; avoids a redundant load when the caller already holds the value. |
+| D11a | One alias per field per primary — re-registering a field replaces its old pointer (not additive) | Matches single-valued identity fields (one email, one slug); gives `SetByAlias` a well-defined diff to clean on reassignment (Section 11). |
+| D12 | Alias access is **explicit**, via `AliasRef`-typed methods (`GetByAlias`, `EvictByAlias`) — not by overloading `GetByKey`/`EvictByKey` to accept "any key, primary or alias" | A single string key can't safely distinguish primary from alias if either value contains the field separator; explicit methods have no such ambiguity. `PutByKey`/`SetByKey`/`EvictByKey` keep taking only the primary key (the value-derived `Put`/`Set`/`Evict` derive it from `CacheUniqueKey()`); there is no `UpdateAliased` because a primary `PutByKey`/`SetByKey` already updates every alias's view. |
 | D12a | `GetByAlias` is read-through via `UniqueKeyed`: on a miss it runs the loader, reads `CacheUniqueKey()` off the result, and rebuilds the group | Requested explicitly so alias reads get the same "miss → load → cache" ergonomics as `GetByKey`, without the caller needing to already know the primary key. |
 | D13 | Per-entity group namespace (`{ns}`) → keys globally unique                          | No cross-entity alias collision; the merge/steal problem does not arise.                                    |
 | D14 | All key strings built only in the `internal/keyspace` package                       | Single source of truth for the keyspace, per repo Redis-key-centralization rule; shared by `smartcache`, `memstore`, and `redisstore` so no backend or mode can diverge on key format. |
 | D15 | Single-process (mems4) fully supported via `memstore` mutex                         | No cross-instance concern; strictly the easy case.                                                          |
 | D16 | `AliasMode` is a per-cache choice (`EntityOptions.AliasMode`, default `AliasColocated`); `AliasSharded` distributes value+members per record and pointers per alias (Section 7) | Trades full atomicity for the absence of a single-node hotspot on Cluster deployments with a large or hot entity. |
 | D17 | Members index is a Redis HASH (`field → aliasValue`) in **both** modes, not a SET of pointer keys (supersedes D3's original shape, not its intent) | A SET can only answer "which pointer keys exist"; a HASH additionally answers "what value is field X set to now", which `AliasSharded`'s validate-on-read depends on. Keeping one shape for both modes avoids a schema fork. |
-| D18 | `AliasSharded`'s `PutByAlias` does not proactively diff-and-delete a stale same-field reverse pointer (unlike `AliasColocated`, D10) | Verified against `shardedOps.PutByAlias` and `record_put.lua`: a proactive lookup+delete would need a second cross-slot round trip inside the write, defeating the point of sharding. Correctness is kept by validate-on-read (D3, Section 7); cleanup is lazy — compare-and-delete on the next evict, or TTL expiry. |
+| D18 | `AliasSharded`'s `SetByAlias` does not proactively diff-and-delete a stale same-field reverse pointer (unlike `AliasColocated`, D10) | Verified against `shardedOps.SetByAlias` and `record_put.lua`: a proactive lookup+delete would need a second cross-slot round trip inside the write, defeating the point of sharding. Correctness is kept by validate-on-read (D3, Section 7); cleanup is lazy — compare-and-delete on the next evict, or TTL expiry. |
 | D19 | `AliasSharded`'s reverse pointer stores the bare primary key, not the full value key (unlike `AliasColocated`'s pointer, D2) | The value key lives on a different slot (`{ns:pk}`) than the pointer (`{ns:field:value}`); the record side rebuilds the value/members keys from the primary key it already has, so the pointer only needs to carry that primary key. |
 
 
@@ -744,10 +744,10 @@ behavior gets its own dedicated tests where the two strategies genuinely diverge
 
 - **`Cache[T]` behavior** (`alias_test.go`, over `memstore`, both modes via `bothModes`):
 `PutAliased` write → `GetByKey` (primary) and `GetByAlias` (each field) both return the value;
-`EvictByAlias`/`EvictByKey` (primary) both invalidate the whole group; `PutByKey`/`PutValueByKey` on the primary
+`EvictByAlias`/`EvictByKey` (primary) both invalidate the whole group; `PutByKey`/`SetByKey` on the primary
 is seen through every alias; one-per-field replacement and cross-primary steal cleanup leak
 nothing; `GetByAlias` read-through rebuilds the group via `UniqueKeyed` on a miss
-(`TestAlias_GetByAlias_ReadThroughRebuild`); `PutAliasedValue`; `GetManyByKey` over primary keys; a
+(`TestAlias_GetByAlias_ReadThroughRebuild`); `SetAliased`; `GetManyByKey` over primary keys; a
 non-alias-group cache (`Register`) returns the "not an alias group" error
 (`TestAlias_NotAliasGroup_Errors`) — byte-for-byte regression guard for existing non-aliasing
 behavior; `RegisterAliasGroup` panics on a non-`AliasCacheStore` store and on a `T` that is not
@@ -758,13 +758,13 @@ replace; cross-primary steal; TTL expiry — proving `memstore` gives identical 
 both modes (Section 13, D-level: `memAliasOps` is strictly the union of both strategies' safety
 properties).
 - **`redisstore` `colocatedOps`** (`redisstore/alias_test.go`, over a fake `RedisConn`): the
-`PutByAlias`/`GetByAlias`/`EvictByPrimary`/`EvictByAlias` Lua calls issue the expected same-slot
+`SetByAlias`/`GetByAlias`/`EvictByPrimary`/`EvictByAlias` Lua calls issue the expected same-slot
 `Eval` shape; a missing pointer returns `ErrStoreMiss`; `GetValue` hit/miss; a `[]byte`-typed Lua
 result is handled the same as a `string`-typed one.
 - **`redisstore` `shardedOps`** (same file): `GetByAlias` resolves the pointer then validates
 against the record's members HASH (`TestSharded_GetByAlias_ResolveThenValidate`); a pointer miss
-and a resolve error both surface correctly; `PutByAlias` writes the record then the pointer
-(`TestSharded_PutByAlias_RecordThenPointer`); `EvictByPrimary` evicts the record then runs the
+and a resolve error both surface correctly; `SetByAlias` writes the record then the pointer
+(`TestSharded_SetByAlias_RecordThenPointer`); `EvictByPrimary` evicts the record then runs the
 compare-and-delete pass per returned member (`TestSharded_EvictByPrimary_EvictThenCompareDelete`);
 `EvictByAlias` resolves-then-evicts, and handles both a pointer miss and a resolve error
 (`TestSharded_EvictByAlias_*`); `GetValue` hit/miss.

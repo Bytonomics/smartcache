@@ -88,8 +88,8 @@ func newEvictPrefixPlain(t *testing.T, store smartcache.CacheStore, name string)
 func evictPrefixSeed(t *testing.T, c *smartcache.Cache[sample], keys ...string) {
 	t.Helper()
 	for i, key := range keys {
-		if err := c.PutValueByKey(context.Background(), key, &sample{N: i}); err != nil {
-			t.Fatalf("PutValueByKey(%q): %v", key, err)
+		if err := c.SetByKey(context.Background(), key, &sample{N: i}); err != nil {
+			t.Fatalf("SetByKey(%q): %v", key, err)
 		}
 	}
 }

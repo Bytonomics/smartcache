@@ -18,11 +18,11 @@ func opsFor(fc *fakeConn, mode smartcache.AliasMode) smartcache.AliasOps {
 
 // --- Colocated: one Eval per op, keys/args exact ---
 
-func TestColocated_PutByAlias_EvalShape(t *testing.T) {
+func TestColocated_SetByAlias_EvalShape(t *testing.T) {
 	fc := &fakeConn{}
 	o := opsFor(fc, smartcache.AliasColocated)
-	if err := o.PutByAlias(context.Background(), "5", smartcache.AliasRef{Field: "email", Value: "ada"}, []byte("V"), time.Minute); err != nil {
-		t.Fatalf("PutByAlias: %v", err)
+	if err := o.SetByAlias(context.Background(), "5", smartcache.AliasRef{Field: "email", Value: "ada"}, []byte("V"), time.Minute); err != nil {
+		t.Fatalf("SetByAlias: %v", err)
 	}
 	if len(fc.evalCalls) != 1 {
 		t.Fatalf("want 1 Eval, got %d", len(fc.evalCalls))
@@ -122,11 +122,11 @@ func TestSharded_GetByAlias_PointerMiss(t *testing.T) {
 	}
 }
 
-func TestSharded_PutByAlias_RecordThenPointer(t *testing.T) {
+func TestSharded_SetByAlias_RecordThenPointer(t *testing.T) {
 	fc := &fakeConn{}
 	o := opsFor(fc, smartcache.AliasSharded)
-	if err := o.PutByAlias(context.Background(), "5", smartcache.AliasRef{Field: "email", Value: "ada"}, []byte("V"), time.Minute); err != nil {
-		t.Fatalf("PutByAlias: %v", err)
+	if err := o.SetByAlias(context.Background(), "5", smartcache.AliasRef{Field: "email", Value: "ada"}, []byte("V"), time.Minute); err != nil {
+		t.Fatalf("SetByAlias: %v", err)
 	}
 	if len(fc.evalCalls) != 1 {
 		t.Fatalf("want 1 record Eval, got %d", len(fc.evalCalls))

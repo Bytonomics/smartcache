@@ -29,6 +29,8 @@ var colocatedEvictByAliasScript string
 type colocatedOps struct {
 	conn RedisConn
 	ns   string
+	// scanner runs EvictByPrimaryPrefix. It is never nil: New requires a KeyScanner connection.
+	scanner KeyScanner
 }
 
 var (
@@ -44,11 +46,11 @@ func (o *colocatedOps) GetValue(ctx context.Context, primary string) ([]byte, er
 	return b, err
 }
 
-func (o *colocatedOps) PutValue(ctx context.Context, primary string, val []byte, ttl time.Duration) error {
+func (o *colocatedOps) SetValue(ctx context.Context, primary string, val []byte, ttl time.Duration) error {
 	return o.put(ctx, primary, smartcache.AliasRef{}, val, ttl)
 }
 
-func (o *colocatedOps) PutByAlias(ctx context.Context, primary string, ref smartcache.AliasRef, val []byte, ttl time.Duration) error {
+func (o *colocatedOps) SetByAlias(ctx context.Context, primary string, ref smartcache.AliasRef, val []byte, ttl time.Duration) error {
 	return o.put(ctx, primary, ref, val, ttl)
 }
 
@@ -95,5 +97,5 @@ func (o *colocatedOps) EvictByAlias(ctx context.Context, ref smartcache.AliasRef
 // EvictByPrimaryPrefix evicts every record whose primary key starts with primaryPrefix, one
 // EvictByPrimary per record. It returns the number of records evicted.
 func (o *colocatedOps) EvictByPrimaryPrefix(ctx context.Context, primaryPrefix string) (int64, error) {
-	return evictByPrimaryPrefix(ctx, o.conn, o.ns, false, primaryPrefix, o.EvictByPrimary)
+	return evictByPrimaryPrefix(ctx, o.scanner, o.ns, false, primaryPrefix, o.EvictByPrimary)
 }

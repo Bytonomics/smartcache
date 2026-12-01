@@ -212,14 +212,14 @@ func TestAlias_GetByAlias_ReadThroughRebuild(t *testing.T) {
 	})
 }
 
-func TestAlias_PutAliasedValue(t *testing.T) {
+func TestAlias_SetAliased(t *testing.T) {
 	bothModes(t, func(t *testing.T, c *smartcache.Cache[aliasUser]) {
 		ctx := context.Background()
-		if err := c.PutAliasedValue(ctx, "5", smartcache.AliasRef{Field: "email", Value: "ada@x.com"}, &aliasUser{ID: "5", Name: "Ada"}); err != nil {
-			t.Fatalf("PutAliasedValue: %v", err)
+		if err := c.SetAliased(ctx, "5", smartcache.AliasRef{Field: "email", Value: "ada@x.com"}, &aliasUser{ID: "5", Name: "Ada"}); err != nil {
+			t.Fatalf("SetAliased: %v", err)
 		}
 		if got, _, err := c.GetByAlias(ctx, smartcache.AliasRef{Field: "email", Value: "ada@x.com"}, failLoaderUser(t)); err != nil || got.Name != "Ada" {
-			t.Errorf("PutAliasedValue then GetByAlias: %+v err=%v", got, err)
+			t.Errorf("SetAliased then GetByAlias: %+v err=%v", got, err)
 		}
 	})
 }
@@ -227,7 +227,7 @@ func TestAlias_PutAliasedValue(t *testing.T) {
 // TestAlias_GetMany_PrimaryKeys exercises GetMany on an alias-group cache. GetMany is primary-only:
 // every requested key is a primary key, read via a per-key aliasOps.GetValue (no alias resolution,
 // no MGET); the misses are batched into one loadMissing call, and each loaded value is populated
-// back through the alias store (setValue -> PutValue). It runs in both modes.
+// back through the alias store (setValue -> SetValue). It runs in both modes.
 func TestAlias_GetMany_PrimaryKeys(t *testing.T) {
 	bothModes(t, func(t *testing.T, c *smartcache.Cache[aliasUser]) {
 		ctx := context.Background()
@@ -274,8 +274,8 @@ func TestAlias_NotAliasGroup_Errors(t *testing.T) {
 	if _, _, err := c.PutAliased(ctx, "5", smartcache.AliasRef{Field: "email", Value: "x"}, writerUser(&aliasUser{ID: "5"})); !errors.Is(err, smartcache.ErrNotAliasGroup) {
 		t.Errorf("PutAliased: want ErrNotAliasGroup, got %v", err)
 	}
-	if err := c.PutAliasedValue(ctx, "5", smartcache.AliasRef{Field: "email", Value: "x"}, &aliasUser{ID: "5"}); !errors.Is(err, smartcache.ErrNotAliasGroup) {
-		t.Errorf("PutAliasedValue: want ErrNotAliasGroup, got %v", err)
+	if err := c.SetAliased(ctx, "5", smartcache.AliasRef{Field: "email", Value: "x"}, &aliasUser{ID: "5"}); !errors.Is(err, smartcache.ErrNotAliasGroup) {
+		t.Errorf("SetAliased: want ErrNotAliasGroup, got %v", err)
 	}
 	if err := c.EvictByAlias(ctx, smartcache.AliasRef{Field: "email", Value: "x"}); !errors.Is(err, smartcache.ErrNotAliasGroup) {
 		t.Errorf("EvictByAlias: want ErrNotAliasGroup, got %v", err)

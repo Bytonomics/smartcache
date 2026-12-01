@@ -11,7 +11,7 @@ import (
 	"github.com/Bytonomics/smartcache/internal/keyspace"
 )
 
-// KeyScanner is the optional RedisConn extension that prefix eviction needs. ScanKeys calls fn
+// KeyScanner is the RedisConn extension that New requires, because prefix eviction needs it. ScanKeys calls fn
 // with batches of every key that matches the Redis glob pattern match, visiting every node of a
 // cluster. The keys passed to fn are in the same key space as the other RedisConn methods accept
 // (a connection that adds an environment key prefix to every key must apply it to match and remove
