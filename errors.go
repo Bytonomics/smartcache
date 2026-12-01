@@ -73,8 +73,8 @@ var (
 	ErrEmptyKeyPrefix = errors.New("smartcache: key prefix must not be empty")
 
 	// ErrPrefixEvictNotSupported is returned by EvictByKeyPrefix when the manager's store (or, for an
-	// alias-group cache, its AliasOps) does not implement prefix eviction, or when the store's
-	// connection cannot scan keys.
+	// alias-group cache, its AliasOps) does not implement prefix eviction. EvictByKeyPrefix returns it
+	// bare. DeleteByKeyPrefix runs its deleter first and then returns it together with ErrCacheFailed.
 	ErrPrefixEvictNotSupported = errors.New("smartcache: store does not support prefix eviction")
 
 	// ErrWildcardKeyPrefix is returned by EvictByKeyPrefix when keyPrefix contains the wildcard '*'. A key prefix is always literal; rejecting '*' means a caller can never ask for a pattern.
