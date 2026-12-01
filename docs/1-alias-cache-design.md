@@ -27,10 +27,10 @@ Fixed terms. Each term has one meaning. The same term is used for the same thing
 | **entity**           | A registered `Cache[T]` — one type, one namespace. Example: the `user` cache.                                   |
 | **namespace** (`ns`) | The entity's resolved key prefix: its `Prefix` override, or the cache name. Example: `user`.                    |
 | **primary key**      | The main identity of one cached record. Example: `5` (a user id).                                               |
-| **value key**        | The Redis key that holds the actual serialized value. Example: `bc:{user}:5`.                                     |
+| **value key**        | The Redis key that holds the actual serialized value. Example: `bc::{user}::5`.                                   |
 | **alias**            | A secondary lookup key for the same record. Example: `email:foo@bar.com`.                                       |
-| **pointer**          | A small Redis key that maps one alias to its owning primary key (`AliasSharded`) or its value key (`AliasColocated`). Example: `bc:grp:{user}:email:foo@bar.com` → `5`. |
-| **members**          | A Redis HASH, one per primary key, mapping `field → aliasValue` for every alias currently registered on that primary. Example: `bc:memb:{user}:5` → `{email: foo@bar.com, slug: ada}`. |
+| **pointer**          | A small Redis key that maps one alias to its owning primary key, in both modes. Example: `bc::grp::{user}::email::foo@bar.com` → `5`. |
+| **members**          | A Redis HASH, one per primary key, mapping `field → aliasValue` for every alias currently registered on that primary. Example: `bc::memb::{user}::5` → `{email: foo@bar.com, slug: ada}`. |
 | **group**            | One primary key plus every alias that points at it. Exactly one group per cache, by construction.               |
 | **hash-tag**         | The `{...}` substring Redis Cluster uses to pick the slot. Its content depends on the cache's `AliasMode` — see [Slot-placement strategies](#7-problem--co-locating-the-whole-entity-creates-a-cluster-hotspot). |
 | **slot-placement strategy** | The per-cache `AliasMode` choice — `AliasColocated` (default) or `AliasSharded` — selecting how a group's keys are distributed across Redis Cluster slots. Introduced in [Slot-placement strategies](#7-problem--co-locating-the-whole-entity-creates-a-cluster-hotspot). |
@@ -40,7 +40,7 @@ hash-tag: `{user}` is the actual key text for the `user` entity — every user r
 `1000`) uses the identical hash-tag `{user}`, not a placeholder for a user id. That sameness is
 what co-locates the whole entity on one cluster slot (Section 6). Section 7 shows why that
 sameness is also a cluster hotspot, and introduces `AliasSharded` as the alternative, whose
-hash-tags are per-record (`{user:5}`) and per-alias (`{user:email:foo@bar.com}`) instead.
+hash-tags are per-record (`{user::5}`) and per-alias (`{user::email::foo@bar.com}`) instead.
 
 
 ---
@@ -90,9 +90,9 @@ Store the value **once**, at the value key. Every alias is a small **pointer** w
 is the *primary key it resolves to* — not a copy of the data.
 
 ```
-bc:{user}:5                          -> {"ID":"5","Name":"Ada",...}      (the value, stored once)
-bc:grp:{user}:email:foo@bar.com    -> 5                                  (pointer -> primary key)
-bc:grp:{user}:slug:ada             -> 5                                  (pointer -> primary key)
+bc::{user}::5                          -> {"ID":"5","Name":"Ada",...}      (the value, stored once)
+bc::grp::{user}::email::foo@bar.com    -> 5                                (pointer -> primary key)
+bc::grp::{user}::slug::ada             -> 5                                (pointer -> primary key)
 ```
 
 A read through an alias is a two-step chain: read the pointer to learn the primary key, then
@@ -101,7 +101,7 @@ invalidates every alias at the same instant** — each alias then resolves to a 
 gone, which the reader treats as a miss and reloads.
 
 **Decision:** the pointer stores the **bare primary key** (`5`), not the full value key
-(`bc:{user}:5`). The resolver reads the primary from the pointer, then rebuilds the value key
+(`bc::{user}::5`). The resolver reads the primary from the pointer, then rebuilds the value key
 from it. This holds in both slot-placement modes (Section 7).
 
 ---
@@ -112,7 +112,7 @@ Solution 2 lets an alias find its value (alias → primary → value). But an `E
 **primary** must find and remove **every alias**, and a "no leaks" rule means those pointer
 keys must be actively deleted, not left to expire. That is the reverse direction
 (primary → all its aliases), which the pointer alone cannot answer. Redis cannot list "all
-keys whose value is `bc:{user}:5`" without a `SCAN`, and `SCAN`/`KEYS` are unsafe in a hot path.
+keys whose value is `5`" without a `SCAN`, and `SCAN`/`KEYS` are unsafe in a hot path.
 
 ### Solution — a members index as the inverse index
 
@@ -120,7 +120,7 @@ Keep a second index: one HASH per primary, mapping each registered field to its 
 value.
 
 ```
-bc:memb:{user}:5  ->  { email: foo@bar.com, slug: ada }
+bc::memb::{user}::5  ->  { email: foo@bar.com, slug: ada }
 ```
 
 There are now exactly **two** indexes, in **opposite directions**, with distinct jobs:
@@ -129,7 +129,7 @@ There are now exactly **two** indexes, in **opposite directions**, with distinct
 | Structure | Redis type | Direction          | Drives                | Required?                                       |
 | --------- | ---------- | ------------------ | --------------------- | ----------------------------------------------- |
 | Value     | STRING     | —                  | the actual read/write | Yes — holds the data, once                      |
-| Pointer   | STRING     | alias → value key  | **alias lookup**      | Yes — an alias cannot find its value without it |
+| Pointer   | STRING     | alias → primary key | **alias lookup**     | Yes — an alias cannot find its value without it |
 | Members   | HASH (`field → aliasValue`) | primary → registered aliases | **cascade cleanup + validate-on-read** | Yes, given the no-leak rule |
 
 **Decision (settled after this section was first drafted):** the members index is a HASH, not a
@@ -158,10 +158,10 @@ The value, the pointers, and the members index all live in the shared Redis. No 
 holds authoritative group state in memory. The cross-instance cascade then works with no
 gossip and no push:
 
-1. Instance A evicts through the id. It deletes the shared value key `bc:{user}:5`.
+1. Instance A evicts through the id. It deletes the shared value key `bc::{user}::5`.
 2. That single delete is the atomic invalidation point — the value is gone for everyone.
-3. Instance B reads through the email. It reads the pointer (shared), gets `bc:{user}:5`,
- reads it, finds it gone, treats the read as a miss, and reloads.
+3. Instance B reads through the email. It reads the pointer (shared), gets the primary key `5`,
+ rebuilds `bc::{user}::5`, reads it, finds it gone, treats the read as a miss, and reloads.
 
 The lingering pointer keys are harmless dangling references. Under `AliasColocated` they are
 cleaned by the members-index Lua (Section 6); under `AliasSharded` they are cleaned by a
@@ -211,7 +211,7 @@ type AliasMode int
 
 const (
 	AliasColocated AliasMode = iota // {ns} tag on every key; one atomic Lua per op. Default.
-	AliasSharded                    // {ns:pk}/{ns:field:value} tags; distributed; validate-on-read.
+	AliasSharded                    // {ns::pk}/{ns::field::value} tags; distributed; validate-on-read.
 )
 
 // AliasOps is the per-(namespace, mode) strategy handle for an alias-group cache. It OWNS all
@@ -249,9 +249,9 @@ grouped operation for its mode (Section 6 for `AliasColocated`, Section 7 for `A
 ## 6. Problem — atomic Lua needs same-slot, so the value key must co-locate too
 
 On Redis Cluster, a multi-key Lua script requires every key it touches to hash to the same
-slot. The pointer keys (`bc:grp:{user}:...`) and the members index (`bc:memb:{user}:5`) already
+slot. The pointer keys (`bc::grp::{user}::...`) and the members index (`bc::memb::{user}::5`) already
 carry the `{user}` hash-tag, so they share one slot. But the value key as first drafted —
-`bc:{user}:5`, with no hash-tag — lands on a **different** slot. A single Lua script therefore
+`bc::user::5`, with no hash-tag — lands on a **different** slot. A single Lua script therefore
 could **not** touch the value key together with the pointers and members. The earlier draft
 worked around this by deleting the value key as a separate client-side step outside the Lua —
 which is two operations with a crash window, not one atomic operation.
@@ -261,7 +261,7 @@ which is two operations with a crash window, not one atomic operation.
 The hash-tag content is the **entity namespace** — the literal cache name (`user`), known at
 registration. It is not a groupID we must discover at lookup time, and there is exactly one
 group per cache (Section 9), so the same tag `{user}` applies to **every** key of the entity —
-including the value key: `bc:{user}:5`. Now the value, the pointers, and the members index all
+including the value key: `bc::{user}::5`. Now the value, the pointers, and the members index all
 share the `{user}` slot, and **one Lua script performs the entire grouped operation
 atomically** — write/delete value + create/delete pointers + update members, in a single
 server-side step.
@@ -271,7 +271,7 @@ values — the real data, not just tiny pointers — onto one cluster slot, i.e.
 entity loses horizontal spread across the cluster. This is the deliberate price of atomic
 cascades, and it is why aliasing is opt-in and why, for now, the Lua path is the only path for
 grouped entities. **Non-aliasing caches must NOT hash-tag their value keys** — they keep the
-plain `bc:<ns>:<primary>` form so their values distribute normally.
+plain `bc::<ns>::<primary>` form so their values distribute normally.
 
 The resulting key hierarchy — **defined in a single constants file** (`internal/keyspace`), the
 only place any key string is assembled. This table is `AliasColocated`'s key format; Section 7
@@ -279,15 +279,16 @@ gives `AliasSharded`'s different key format side by side with it:
 
 | Purpose | Key format (aliasing cache, AliasColocated) | Stored value | Hash-tag |
 | ------- | --------------------------- | ------------ | -------- |
-| **Value** | `bc:{<ns>}:<primary>` | serialized `T` | `{<ns>}` |
-| **Pointer** | `bc:grp:{<ns>}:<field>:<value>` | the value key `bc:{<ns>}:<primary>` | `{<ns>}` |
-| **Members** | `bc:memb:{<ns>}:<primary>` | HASH: `field -> aliasValue` | `{<ns>}` |
+| **Value** | `bc::{<ns>}::<primary>` | serialized `T` | `{<ns>}` |
+| **Pointer** | `bc::grp::{<ns>}::<field>::<value>` | the bare primary key `<primary>` | `{<ns>}` |
+| **Members** | `bc::memb::{<ns>}::<primary>` | HASH: `field -> aliasValue` | `{<ns>}` |
 
 | Purpose | Key format (non-aliasing cache) | Hash-tag |
 | ------- | ------------------------------- | -------- |
-| **Value** | `bc:<ns>:<primary>` | none — values distribute across slots |
+| **Value** | `bc::<ns>::<primary>` | none — values distribute across slots |
 
 - `bc` = the global cache namespace (Bytonomics Cache).
+- `::` = the separator between key segments.
 - `grp` = pointer segment, `memb` = members segment (short, to save space).
 - `{<ns>}` = the cluster hash-tag; its content is the literal entity namespace (e.g. `{user}`),
   identical for every record of the entity — not a per-record id.
@@ -295,20 +296,20 @@ gives `AliasSharded`'s different key format side by side with it:
 **Worked example** (`ns = user`, primary `5`, aliases email + slug):
 
 ```
-bc:{user}:5                        -> {"ID":"5","Name":"Ada"}
-bc:grp:{user}:email:foo@bar.com    -> bc:{user}:5
-bc:grp:{user}:slug:ada             -> bc:{user}:5
-bc:memb:{user}:5                   -> { email: foo@bar.com, slug: ada }
+bc::{user}::5                        -> {"ID":"5","Name":"Ada"}
+bc::grp::{user}::email::foo@bar.com  -> 5
+bc::grp::{user}::slug::ada           -> 5
+bc::memb::{user}::5                  -> { email: foo@bar.com, slug: ada }
 ```
 
 All four keys contain `{user}`, so all four hash to the same slot — one atomic Lua can touch
 every one of them.
 
 **Worked example, custom prefix** (`ns = user_custom_name`): identical shape —
-`bc:{user_custom_name}:5`, `bc:grp:{user_custom_name}:email:...`, `bc:memb:{user_custom_name}:5`.
+`bc::{user_custom_name}::5`, `bc::grp::{user_custom_name}::email::...`, `bc::memb::{user_custom_name}::5`.
 
 An `EvictByPrimary` for primary `5` therefore runs as **one** Lua on the `{user}` slot: `HGETALL`
-`bc:memb:{user}:5`, delete the value `bc:{user}:5`, delete every pointer key rebuilt from that
+`bc::memb::{user}::5`, delete the value `bc::{user}::5`, delete every pointer key rebuilt from that
 HASH's `field -> value` pairs, delete the members index — atomically, no separate client-side
 step.
 
@@ -335,8 +336,8 @@ time via `EntityOptions.AliasMode` (Section 9); it does not change afterward.
 
 - **`AliasColocated`** (Section 6's design, the default): `{ns}` tag on everything; one atomic
   Lua per operation; full atomicity; one slot per entity.
-- **`AliasSharded`**: distributes value+members per record (`{ns:pk}` tag) and pointers per
-  alias (`{ns:field:value}` tag); no single node carries the whole entity; correctness is kept
+- **`AliasSharded`**: distributes value+members per record (`{ns::pk}` tag) and pointers per
+  alias (`{ns::field::value}` tag); no single node carries the whole entity; correctness is kept
   by **validate-on-read** rather than full same-slot atomicity.
 
 #### Strategy seam: factory delegation
@@ -349,22 +350,22 @@ implementation (Section 13) — a single process has no cluster slots, so placem
 cannot matter there. Key mathematics for both modes are shared in the module-internal
 `internal/keyspace` package (Section 6, D14), so the two backends and both modes never diverge
 on key format. Members are a Redis HASH (`field → aliasValue`, Section 3) in **both** modes; the
-reverse pointer stores the **primary key** in both modes too — not a full value key, unlike
-`AliasColocated`'s original pointer target (Section 2) — since `AliasSharded`'s value key lives
-on a different slot than its pointer and must be rebuilt from the primary key on the record
-side.
+reverse pointer stores the **bare primary key** in both modes too (Section 2). In
+`AliasSharded` this is required, because the value key lives on a different slot than its
+pointer and must be rebuilt from the primary key on the record side. `AliasColocated` stores
+the same thing, and its Lua rebuilds the value key from the primary key by prefix.
 
 #### Key formats (both strategies)
 
 | Key | `AliasColocated` | `AliasSharded` |
 |-----|----------------|--------------|
-| value | `bc:{ns}:<pk>` | `bc:{ns:pk}` |
-| members (HASH field→value) | `bc:memb:{ns}:<pk>` | `bc:memb:{ns:pk}` |
-| reverse pointer (→ pk) | `bc:grp:{ns}:<field>:<value>` | `bc:grp:{ns:field:value}` |
+| value | `bc::{ns}::<pk>` | `bc::{ns::<pk>}` |
+| members (HASH field→value) | `bc::memb::{ns}::<pk>` | `bc::memb::{ns::<pk>}` |
+| reverse pointer (→ pk) | `bc::grp::{ns}::<field>::<value>` | `bc::grp::{ns::<field>::<value>}` |
 
 **Difference**: Colocated uses the `{ns}` hash-tag on all three structures, pinning them to one
-slot. Sharded uses a slot-specific tag on the value + members (`{ns:pk}`, one slot per record),
-and a separate slot for each reverse pointer (`{ns:field:value}`, one slot per alias).
+slot. Sharded uses a slot-specific tag on the value + members (`{ns::pk}`, one slot per record),
+and a separate slot for each reverse pointer (`{ns::field::value}`, one slot per alias).
 
 #### Colocated algorithm: single slot, full atomicity
 
@@ -375,8 +376,8 @@ restated here for side-by-side comparison). Value, members HASH, and pointers al
 - **One-per-field replace** (via `SetByAlias`): `HGET` the old alias value, `DEL` the old
   pointer, `SET` the new pointer, `HSET` the new field.
 - **Cross-primary steal** (e.g., email moves from user 5 to user 99): `GET` the old pointer from
-  `bc:grp:{ns}:email:...`, `HDEL` that field from the old primary's members HASH
-  (`bc:memb:{ns}:5`).
+  `bc::grp::{ns}::email::...` (it holds the old primary key), `HDEL` that field from the old
+  primary's members HASH (`bc::memb::{ns}::5`).
 - **TTL refresh** (on primary `PutByKey`/`SetByKey`): `PEXPIRE` the members HASH and every pointer key
   (fetched via `HGETALL` members).
 
@@ -384,8 +385,8 @@ All in one script, no race window.
 
 #### Sharded algorithm: split atomicity, best-effort pointers
 
-Value and members mutate atomically in a **record-slot Lua** (`{ns:pk}`); reverse pointers are
-best-effort on their own **pointer-slot Lua or plain `SET`** (`{ns:field:value}`).
+Value and members mutate atomically in a **record-slot Lua** (`{ns::pk}`); reverse pointers are
+best-effort on their own **pointer-slot Lua or plain `SET`** (`{ns::field::value}`).
 
 - **`SetByAlias`** (write/reassign): one record-slot Lua sets the value and `HSET`s the field in
   the members HASH, both atomically; then a **best-effort, unconditional** `SET` writes the new
@@ -416,14 +417,14 @@ always fail-safe — the same "fail-safe direction" property Section 4 establish
 
 | Aspect | `AliasColocated` | `AliasSharded` |
 |--------|----------------|--------------|
-| Slot granularity | Value + pointers + members on one `{ns}` slot | Value + members on `{ns:pk}` slot; pointers on `{ns:field:value}` slot |
+| Slot granularity | Value + pointers + members on one `{ns}` slot | Value + members on `{ns::pk}` slot; pointers on `{ns::field::value}` slot |
 | `GetByAlias` hops | Pointer + value (2 keys, 1 Lua) | Pointer + value + validation (2 keys, 2 Luas) |
-| Write (add/update alias) | One Lua on `{ns}` | One Lua on `{ns:pk}` + one best-effort `SET` |
+| Write (add/update alias) | One Lua on `{ns}` | One Lua on `{ns::pk}` + one best-effort `SET` |
 | Evict + cleanup | One Lua on `{ns}` — all keys gone atomically | Record Lua + per-pointer compare-delete (3+ ops) |
 | Atomicity | Full — value + all pointers gone together | Partial — value + members atomic; pointers best-effort |
 | Stale reads (wrong value) | Impossible — pointers deleted with value | Impossible — validate-on-read gate |
 | Stale pointer on reassignment | Impossible — diff-and-clean inside the write Lua (Section 11) | Possible but harmless — self-heals via validate-on-read + lazy cleanup |
-| Cluster hotspot | **Entity is pinned to one node** — all reads/writes stay on `{ns}` slot | Value + members scale per primary (`{ns:pk}`); pointer reads distributed by field+value |
+| Cluster hotspot | **Entity is pinned to one node** — all reads/writes stay on `{ns}` slot | Value + members scale per primary (`{ns::pk}`); pointer reads distributed by field+value |
 | Best for | Single-instance Redis; small/medium entities on Cluster | Cluster deployments with large or hot entities |
 
 **Rule of thumb**:
@@ -467,13 +468,13 @@ constructor you call**, not by a flag. Two constructors:
 
 ```go
 // Register[T] — the existing constructor. A normal cache: light path only,
-// un-tagged bc:<ns>:<primary> value keys, values distribute across the cluster.
+// un-tagged bc::<ns>::<primary> value keys, values distribute across the cluster.
 // Unchanged from today.
 func Register[T any](m *Manager, name string, opts *EntityOptions) (*Cache[T], error)
 
 // RegisterAliasGroup[T] — the new constructor (the "NewAliasGroup" method), for an
 // alias-group cache. It derives the group namespace from name, uses hash-tagged
-// bc:{<ns>}:<primary> keys, routes operations through the Lua path, and exposes PutAliased.
+// bc::{<ns>}::<primary> keys, routes operations through the Lua path, and exposes PutAliased.
 func RegisterAliasGroup[T any](m *Manager, name string, opts *EntityOptions) (*Cache[T], error)
 ```
 
@@ -634,26 +635,25 @@ strictly simpler, and correct by construction.
 
 ```
 Aliasing cache, AliasColocated (default):
-  Value    : bc:{<ns>}:<primary>                     (STRING)  the value, once; {ns} hash-tag
-  Pointer  : bc:grp:{<ns>}:<field>:<value>           (STRING)  -> value key; {ns} hash-tag
-  Members  : bc:memb:{<ns>}:<primary>                (HASH)    field -> aliasValue; {ns} hash-tag
+  Value    : bc::{<ns>}::<primary>                   (STRING)  the value, once; {ns} hash-tag
+  Pointer  : bc::grp::{<ns>}::<field>::<value>       (STRING)  -> primary key; {ns} hash-tag
+  Members  : bc::memb::{<ns>}::<primary>             (HASH)    field -> aliasValue; {ns} hash-tag
 
 Aliasing cache, AliasSharded:
-  Value    : bc:{<ns>:<primary>}                     (STRING)  the value, once; {ns:pk} hash-tag
-  Pointer  : bc:grp:{<ns>:<field>:<value>}            (STRING)  -> primary key; {ns:field:value} hash-tag
-  Members  : bc:memb:{<ns>:<primary>}                 (HASH)    field -> aliasValue; {ns:pk} hash-tag
+  Value    : bc::{<ns>::<primary>}                   (STRING)  the value, once; {ns::pk} hash-tag
+  Pointer  : bc::grp::{<ns>::<field>::<value>}       (STRING)  -> primary key; {ns::field::value} hash-tag
+  Members  : bc::memb::{<ns>::<primary>}             (HASH)    field -> aliasValue; {ns::pk} hash-tag
 
 Non-aliasing cache:
-  Value    : bc:<ns>:<primary>                       (STRING)  no hash-tag; distributes
+  Value    : bc::<ns>::<primary>                     (STRING)  no hash-tag; distributes
 ```
 
 Every key in a group shares one jittered TTL, computed once per write. All key strings are
 built only by `internal/keyspace` (Section 6, Section 7). The `{...}` content is the literal
 `ns` for `AliasColocated` (e.g. `{user}`, identical for every record of the entity) or the
-`ns:primary`/`ns:field:value` combination for `AliasSharded` (unique per record / per alias).
-The one behavioral difference in what a pointer stores: `AliasColocated`'s pointer resolves to
-the **value key**; `AliasSharded`'s pointer resolves to the bare **primary key**, since its
-value key lives on a different slot and must be rebuilt from that primary key.
+`ns::primary`/`ns::field::value` combination for `AliasSharded` (unique per record / per alias).
+In both modes a pointer stores the bare **primary key**, and the value key is rebuilt from it.
+`AliasSharded` needs this because its value key lives on a different slot than its pointer.
 
 ---
 
@@ -669,31 +669,31 @@ plus a best-effort pointer write) differ.
 
 1. Run `writer` → value; marshal once.
 2. Compute the jittered TTL once.
-3. `SetByAlias`: set `bc:{user}:5` = value; set `bc:grp:{user}:email:foo@bar.com` = `5`;
- `HSET bc:memb:{user}:5 email foo@bar.com`; one-per-field replace / cross-primary steal cleanup
+3. `SetByAlias`: set `bc::{user}::5` = value; set `bc::grp::{user}::email::foo@bar.com` = `5`;
+ `HSET bc::memb::{user}::5 email foo@bar.com`; one-per-field replace / cross-primary steal cleanup
  as needed — all under the one TTL.
 
 **GetByAlias({email, foo@bar.com})** (alias read)
 
-1. `GetByAlias(bc:grp:{user}:email:foo@bar.com)` → reads the pointer to learn primary `5`,
- rebuilds `bc:{user}:5`, reads it → value (or either link gone → `ErrStoreMiss` → treated as a miss).
+1. `GetByAlias(bc::grp::{user}::email::foo@bar.com)` → reads the pointer to learn primary `5`,
+ rebuilds `bc::{user}::5`, reads it → value (or either link gone → `ErrStoreMiss` → treated as a miss).
 2. On a miss: run the caller's loader, read `CacheUniqueKey()` off the result, then
  `SetByAlias` to write the value and register this alias — the same rebuild `PutAliased`
  performs, done automatically.
 
 **Get("5")** (primary read)
 
-1. `GET bc:{user}:5` → value directly. No pointer step.
+1. `GET bc::{user}::5` → value directly. No pointer step.
 
 **Put("5", writer)** / **Set("5", val)** (update through the primary)
 
-1. Resolve to the value key (`bc:{user}:5`); write via `SetByAlias` with no pointer (primary-only
+1. Resolve to the value key (`bc::{user}::5`); write via `SetByAlias` with no pointer (primary-only
  write), which still refreshes every existing group key's TTL.
 2. Every alias now resolves to the new value on its next read.
 
 **Evict("5")** (delete through the primary)
 
-1. One atomic Lua on `{user}`: `HGETALL bc:memb:{user}:5`, `DEL bc:{user}:5` (the invalidation),
+1. One atomic Lua on `{user}`: `HGETALL bc::memb::{user}::5`, `DEL bc::{user}::5` (the invalidation),
  delete every pointer key rebuilt from that HASH, delete the members index. Nothing leaks.
 
 **EvictByAlias({email, foo@bar.com})** (delete through an alias — symmetric result, explicit call)
@@ -709,7 +709,7 @@ plus a best-effort pointer write) differ.
 | #   | Decision                                                                            | Rationale                                                                                                   |
 | --- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | D1  | Pointer indirection, single value copy (not value duplication)                      | One value key → deleting it invalidates all aliases atomically, even on cluster.                            |
-| D2  | Pointer stores the full value key, not a bare primary                               | Resolver reads the value key verbatim; no reconstruction assumptions.                                       |
+| D2  | Pointer stores the bare primary key, not the full value key, in both modes          | The resolver rebuilds the value key from the primary key. `AliasSharded` needs this because its value key is on another slot, and one pointer shape keeps both modes alike. |
 | D3  | Two indexes: pointer (lookup) + members index (cleanup + validate-on-read)          | Redis cannot answer primary→aliases without a SCAN; the members index is the inverse index.                 |
 | D4  | Lua / Redis Function for the grouped path                                           | Only Lua does read-branch-delete-many atomically without a WATCH retry loop.                                |
 | D5  | `AliasCacheStore` optional interface is a **factory**, `AliasGroup(ns, mode) AliasOps`, comma-ok at `RegisterAliasGroup`; `AliasOps`'s method names (`GetValue`/`SetValue`/`EvictByPrimary`/`GetByAlias`/`SetByAlias`/`EvictByAlias`) mirror `CacheStore`'s own verb style | Mirrors the shipped `BatchCacheStore` precedent; keeps `Cache[T]` backend-agnostic and free of any key-building; a factory (not a fixed pre-built-key struct) is what lets one interface serve two slot-placement strategies (D16). |
@@ -728,7 +728,7 @@ plus a best-effort pointer write) differ.
 | D16 | `AliasMode` is a per-cache choice (`EntityOptions.AliasMode`, default `AliasColocated`); `AliasSharded` distributes value+members per record and pointers per alias (Section 7) | Trades full atomicity for the absence of a single-node hotspot on Cluster deployments with a large or hot entity. |
 | D17 | Members index is a Redis HASH (`field → aliasValue`) in **both** modes, not a SET of pointer keys (supersedes D3's original shape, not its intent) | A SET can only answer "which pointer keys exist"; a HASH additionally answers "what value is field X set to now", which `AliasSharded`'s validate-on-read depends on. Keeping one shape for both modes avoids a schema fork. |
 | D18 | `AliasSharded`'s `SetByAlias` does not proactively diff-and-delete a stale same-field reverse pointer (unlike `AliasColocated`, D10) | Verified against `shardedOps.SetByAlias` and `record_put.lua`: a proactive lookup+delete would need a second cross-slot round trip inside the write, defeating the point of sharding. Correctness is kept by validate-on-read (D3, Section 7); cleanup is lazy — compare-and-delete on the next evict, or TTL expiry. |
-| D19 | `AliasSharded`'s reverse pointer stores the bare primary key, not the full value key (unlike `AliasColocated`'s pointer, D2) | The value key lives on a different slot (`{ns:pk}`) than the pointer (`{ns:field:value}`); the record side rebuilds the value/members keys from the primary key it already has, so the pointer only needs to carry that primary key. |
+| D19 | `AliasSharded`'s reverse pointer stores the bare primary key, the same as `AliasColocated`'s pointer (D2) | The value key lives on a different slot (`{ns::pk}`) than the pointer (`{ns::field::value}`); the record side rebuilds the value/members keys from the primary key it already has, so the pointer only needs to carry that primary key. |
 
 
 ---

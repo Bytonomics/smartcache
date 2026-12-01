@@ -3,7 +3,7 @@
 
 SHELL := /bin/bash
 
-.PHONY: help build-check fmt fmt-check deps run-memstore run-redisstore clean
+.PHONY: help build-check fmt fmt-check deps run-quickstart run-memstore run-redisstore clean
 
 .DEFAULT_GOAL := help
 
@@ -40,6 +40,9 @@ fmt-check: ## Check formatting without writing (fails if unformatted files exist
 		exit 1; \
 	fi
 	@echo "All files formatted"
+
+run-quickstart: ## Run the quickstart example (no infra required)
+	go run ./quickstart
 
 run-memstore: ## Run the memstore example (no infra required)
 	go run ./memstore
