@@ -13,7 +13,7 @@ import (
 type CacheStore interface {
 	// Get returns the raw bytes for key, or ErrStoreMiss if the key is absent.
 	Get(ctx context.Context, key string) ([]byte, error)
-	// Set stores val under key with the given ttl. A ttl <= 0 means no expiry.
+	// Set stores val under key with the given ttl. A ttl of zero means no expiry. A negative ttl is up to the store.
 	Set(ctx context.Context, key string, val []byte, ttl time.Duration) error
 	// Delete removes key. Deleting an absent key is not an error.
 	Delete(ctx context.Context, key string) error
