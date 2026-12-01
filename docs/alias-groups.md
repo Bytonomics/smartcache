@@ -167,6 +167,7 @@ func putUser(ctx context.Context, users *smartcache.Cache[User], u *User) error 
 The outcome is `Written` or `WrittenNotCached`.
 A writer error is returned unchanged and nothing is cached.
 A writer that returns `(nil, nil)` gives `smartcache.ErrNilValue`.
+A nil writer gives `smartcache.ErrNilCallback`, before the alias check and before any work.
 The library uses the `primaryKey` you pass.
 It does not compare it with `CacheUniqueKey()`, so pass the same string.
 
@@ -207,6 +208,7 @@ func readByEmail(ctx context.Context, users *smartcache.Cache[User], email strin
 
 The outcomes are the read outcomes from [reading.md](./reading.md): `Hit`, `Loaded`, `LoadedNotCached`, and `NegativeHit`.
 Signal "does not exist" by returning `smartcache.ErrNotFound` from the loader.
+A nil loader returns `smartcache.ErrNilCallback`, before the alias check.
 
 If the loaded value has an empty `CacheUniqueKey()`, the value is still returned.
 The outcome is `LoadedNotCached`.
@@ -214,7 +216,7 @@ The error matches both `smartcache.ErrCacheFailed` and `smartcache.ErrNotUniqueK
 
 Primary-key methods still work on an alias group.
 `GetByKey`, `PutByKey`, and `SetByKey` take the primary key.
-A write through the primary key is what every alias reads next.
+A value cached under the primary key is what every alias reads next.
 There is no separate update-by-alias method.
 
 ## Evict through an alias
@@ -252,8 +254,8 @@ func deleteByEmail(ctx context.Context, users *smartcache.Cache[User], id, email
 ```
 
 The checks run in this order.
+A nil deleter returns an error that wraps `smartcache.ErrNilCallback`.
 A cache from `Register` returns `smartcache.ErrNotAliasGroup`.
-A nil deleter returns `smartcache.ErrNilDeleter`.
 Both return before the deleter runs.
 A deleter error is returned alone and nothing is evicted.
 A failed eviction after a successful delete gives `DeletedNotEvicted` with an error that matches `smartcache.ErrCacheFailed`.
@@ -307,7 +309,7 @@ Both modes behave the same there.
 | `smartcache.ErrAliasingNotSupported` | The panic value of `RegisterAliasGroup` when the store has no alias support. |
 | `smartcache.ErrNotUniqueKeyed` | A value has an empty `CacheUniqueKey()`, or a value-derived method cannot derive a key. |
 | `smartcache.ErrNilValue` | A writer or loader returned `(nil, nil)`, or you passed a nil value to `SetAliased`. |
-| `smartcache.ErrNilDeleter` | `DeleteByAlias` got a nil deleter. |
+| `smartcache.ErrNilCallback` | `GetByAlias`, `PutAliased` or `DeleteByAlias` got a nil loader, writer or deleter. The check runs first. |
 
 Use `errors.Is` to test each one.
 

@@ -1,6 +1,6 @@
 // Package smartcache is a small, type-safe caching library.
 //
-// It provides a generic read-through / write-through cache (Cache[T]) over a
+// It provides a generic read-through cache (Cache[T]) with database-first writes and deletes, over a
 // pluggable byte key-value backend (the CacheStore interface). Cache[T] owns
 // serialization (JSON by default), enforces a positive TTL backstop so a missed
 // or failed eviction can only cause bounded staleness, applies downward-only

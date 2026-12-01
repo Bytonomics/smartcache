@@ -91,7 +91,7 @@ Radia Perlman Hit
 true
 ```
 
-## Write through your database with PutByKey
+## Write to your database first with PutByKey
 
 The signature is:
 
@@ -103,10 +103,11 @@ func (c *Cache[T]) PutByKey(ctx context.Context, key string, writer smartcache.W
 
 `PutByKey` works in this order.
 
-1. It calls your writer.
-2. If the writer fails, it returns the writer's error unchanged. It does not touch the cache.
-3. If the writer returns nil with no error, it returns `smartcache.ErrNilValue`.
-4. It caches exactly the value the writer returned, under `key`.
+1. If the writer is nil, it returns `smartcache.ErrNilCallback`. Nothing runs.
+2. It calls your writer.
+3. If the writer fails, it returns the writer's error unchanged. It does not touch the cache.
+4. If the writer returns nil with no error, it returns `smartcache.ErrNilValue`.
+5. It caches exactly the value the writer returned, under `key`.
 
 ```go
 func createUser(ctx context.Context, users *smartcache.Cache[User], id, name string) (*User, error) {
@@ -158,6 +159,7 @@ Two `smartcache.Outcome` values apply to writes.
 | Writer succeeds, encoding or caching fails | the value | `WrittenNotCached` | matches `ErrCacheFailed` |
 | Writer returns an error | nil | `Written` (no meaning) | the writer's error, unchanged |
 | Writer returns `(nil, nil)` | nil | `Written` (no meaning) | `ErrNilValue` |
+| Writer is nil | nil | `Written` (no meaning) | `ErrNilCallback` |
 
 The database or writer always runs first. When it fails, its error is returned alone. A writer error never matches `ErrCacheFailed`.
 
@@ -171,7 +173,7 @@ Set `smartcache.WithTolerateCacheErrors()` on the manager to turn cache-layer er
 
 Reads share one loader call through singleflight. Writes never do. Two concurrent `PutByKey` calls for the same key run two writers. Sharing one would drop a write and lose data.
 
-## Write through your database with Put
+## Write to your database first with Put
 
 `Put` is the value-derived form of `PutByKey`.
 
@@ -196,7 +198,7 @@ func createUserDerived(ctx context.Context, users *smartcache.Cache[User], name 
 }
 ```
 
-`Put` returns the same results as `PutByKey`, with one addition. The key can fail after the write has committed. This happens when `T` does not implement `smartcache.UniqueKeyed`, or when `CacheUniqueKey()` returns an empty string.
+A nil writer returns `ErrNilCallback`, the same as `PutByKey`. `Put` returns the same results as `PutByKey`, with one addition. The key can fail after the write has committed. This happens when `T` does not implement `smartcache.UniqueKeyed`, or when `CacheUniqueKey()` returns an empty string.
 
 In that case `Put` returns the value with `WrittenNotCached`. The error matches both `ErrCacheFailed` and `ErrNotUniqueKeyed`. With `WithTolerateCacheErrors`, this error becomes nil, so watch the outcome in that mode.
 
@@ -245,7 +247,7 @@ func (c *Cache[T]) SetAliased(ctx context.Context, primaryKey string, alias smar
 `SetAliased` is `SetByKey` plus one alias. It never calls a writer.
 
 ```go
-// saveByEmail writes through an alias-group cache registered with smartcache.RegisterAliasGroup.
+// saveByEmail saves to your database, then to an alias-group cache registered with smartcache.RegisterAliasGroup.
 func saveByEmail(ctx context.Context, accounts *smartcache.Cache[User], user *User) (*User, error) {
 	ref := smartcache.AliasRef{Field: "email", Value: user.Email}
 	saved, _, err := accounts.PutAliased(ctx, user.ID, ref, func(context.Context) (*User, error) {
@@ -259,7 +261,7 @@ func saveByEmail(ctx context.Context, accounts *smartcache.Cache[User], user *Us
 }
 ```
 
-Both methods share the error rules of their key-taking forms. Both return `ErrNotAliasGroup` when the cache came from `Register`. `PutAliased` returns it before the writer runs.
+Both methods share the error rules of their key-taking forms. Both return `ErrNotAliasGroup` when the cache came from `Register`. `PutAliased` returns it before the writer runs. A nil writer returns `ErrNilCallback`, checked first.
 
 ## Key-taking and value-derived methods
 

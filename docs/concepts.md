@@ -85,7 +85,7 @@ A cache read that fails also falls through to the loader, so you still get the d
 A write runs your `smartcache.Writer` against your database first.
 Only after the writer succeeds does the cache store the value the writer returned.
 If the writer fails, its error is returned and the cache is untouched.
-This order is what write-through means here.
+So a write is database first, then cache.
 
 A delete runs your `smartcache.Deleter` against your database first.
 Only after the deleter succeeds does the cache evict the entry.
@@ -144,7 +144,7 @@ func main() {
 	})
 	fmt.Println(errors.Is(err, smartcache.ErrNotFound)) // true
 
-	// Write through: the writer runs first, then the cache stores what it returned.
+	// Write: the writer runs first, then the cache stores what it returned.
 	saved, outcome, err := users.PutByKey(ctx, "u_1", func(context.Context) (*User, error) {
 		return &User{ID: "u_1", Name: "Ada King"}, nil // your database write
 	})
@@ -239,6 +239,7 @@ For `GetManyByKey`, a key that `loadMissing` leaves out of its map counts as not
 Any other loader error is treated as transient and is never cached.
 A loader that returns a nil value with a nil error breaks the contract.
 That returns `smartcache.ErrNilValue`, and nothing is cached, not even a marker.
+A nil callback is a different mistake. It returns `smartcache.ErrNilCallback`.
 
 ## Outcome
 

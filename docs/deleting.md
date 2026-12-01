@@ -146,7 +146,7 @@ func evictTenant(ctx context.Context, users *smartcache.Cache[User]) error {
 	case errors.Is(err, smartcache.ErrEmptyKeyPrefix), errors.Is(err, smartcache.ErrWildcardKeyPrefix):
 		return err // the prefix is a bug in your code
 	case errors.Is(err, smartcache.ErrPrefixEvictNotSupported):
-		return err // the store cannot delete by prefix
+		return err // the store cannot delete by prefix, or Redis refused SCAN
 	case errors.Is(err, smartcache.ErrCacheFailed):
 		fmt.Println("partial failure, removed so far:", removed)
 		return err
@@ -276,7 +276,7 @@ The `Outcome` is `DeletedNotEvicted` either way.
 
 | Situation | Deleter runs | Outcome | Error |
 |---|---|---|---|
-| Nil deleter or nil keys deleter | No | `Deleted` (placeholder) | `smartcache.ErrNilDeleter` |
+| Nil deleter or nil keys deleter | No | `Deleted` (placeholder) | Wraps `smartcache.ErrNilCallback` |
 | `Delete` with a nil value | No | `Deleted` (placeholder) | `smartcache.ErrNilValue` |
 | `Delete` with an underivable key | No | `Deleted` (placeholder) | `smartcache.ErrNotUniqueKeyed` |
 | `DeleteByKeyPrefix` with an empty prefix | No | `Deleted` (placeholder), count 0 | `smartcache.ErrEmptyKeyPrefix` |
@@ -288,6 +288,9 @@ The `Outcome` is `DeletedNotEvicted` either way.
 
 `DeleteByKeyPrefix` checks its arguments before it runs the deleter.
 A nil deleter, an empty prefix, and a prefix with `*` all fail first.
+The nil deleter check comes before the prefix checks.
+The error text names the argument and the method:
+`smartcache: nil callback: deleter passed to DeleteByKeyPrefix`.
 
 ## Prefix rules
 
@@ -318,6 +321,33 @@ An alias-group cache needs `smartcache.PrefixAliasOps` instead.
 The `DeleteByKeyPrefix` case commits the delete without any eviction.
 Check store support at startup if you rely on it.
 
+### When Redis refuses SCAN
+
+`redisstore` classifies a failed `SCAN`.
+Two failures mean the connection cannot scan at all:
+
+- Redis answers `NOPERM`. The ACL user lacks the `SCAN` command.
+- Redis answers `unknown command 'scan'`. A proxy in front of Redis does not forward `SCAN`.
+
+Both match `smartcache.ErrPrefixEvictNotSupported`.
+The original Redis error stays reachable with `errors.Is`.
+Any other `SCAN` error stays a plain cache failure.
+Examples are a timeout, a node that is down, or a canceled context.
+
+| Method | Result when `SCAN` is refused or unknown |
+|---|---|
+| `EvictByKeyPrefix` | Count 0. The error matches `smartcache.ErrPrefixEvictNotSupported`, not `smartcache.ErrCacheFailed`. |
+| `DeleteByKeyPrefix` | The deleter runs first. Count 0 and `DeletedNotEvicted`. The error matches both `smartcache.ErrPrefixEvictNotSupported` and `smartcache.ErrCacheFailed`. |
+
+With `DeleteByKeyPrefix`, the database row is already deleted.
+The cached entries stay until their TTL ends.
+With `WithTolerateCacheErrors()` the `DeleteByKeyPrefix` error is nil.
+The `EvictByKeyPrefix` error is never tolerated.
+
+Use `errors.Is(err, smartcache.ErrPrefixEvictNotSupported)` to tell two cases apart.
+A match means fix the Redis ACL or the proxy.
+No match means the failure may be transient, so you can retry.
+
 ### Partial failure
 
 If the store fails partway, the call returns the count removed so far and a joined error.
@@ -325,16 +355,21 @@ The error matches `smartcache.ErrCacheFailed`.
 You can repeat the call.
 Entries that a failed call left behind expire when their TTL ends.
 
-On `redisstore`, a failed delete of one key does not stop the sweep.
-The other keys are still deleted, and the errors are joined.
-For an alias-group cache on `redisstore`, a failed key scan aborts the call before any record is evicted.
-The count is then 0.
-A failure while evicting one record is joined, and the other records are still evicted.
+On `redisstore`, the rules depend on the cache kind.
+
+- A plain cache deletes keys as it scans. A `SCAN` failure after some pages keeps the keys already deleted. The call returns the count so far and the error. A failure on the first page deletes nothing.
+- A failed `DEL` of one key does not stop the sweep. The other keys are still deleted, and the errors are joined.
+- An alias-group cache collects the records from the scan first. A failed `SCAN` aborts the call before any record is evicted. The count is then 0.
+- A failure while evicting one alias-group record is joined, and the other records are still evicted.
+
+On a Redis Cluster, the `SCAN` error names the failing node: `redisstore: scan node <addr>: <cause>`.
+A single node keeps `redisstore: scan: <cause>`.
 
 ### Prefix eviction scans the keyspace
 
 On Redis, prefix eviction walks the keyspace with `SCAN`.
 It deletes each key with its own `DEL`.
+The Redis user needs the `SCAN` command in its ACL.
 The cost grows with the number of keys in Redis, not only with the number of matches.
 Use it for rare bulk operations, such as erasing one tenant.
 Never call it on the request path.
