@@ -83,7 +83,7 @@ Background reading: [Cache stampede (Wikipedia)](https://en.wikipedia.org/wiki/C
 ## Failure Semantics
 
 - **Populate failures** — if the backend `Set` call fails after a loader runs, `GetByKey` still returns the loaded value and reports `Outcome == LoadedNotCached`. If the backend `Set` call fails after a writer runs, `PutByKey` still returns the written value and reports `Outcome == WrittenNotCached`. `GetManyByKey` applies the same rule per key. Neither the read nor the write fails — only caching the result failed.
-- **Writer failures** — if `writer` returns a non-nil error, `PutByKey` returns that error unchanged and the cache is left untouched. If `writer` returns `(nil, nil)`, `PutByKey` returns `ErrNilWrite` and the cache is left untouched — the cache is never set to a nil value.
+- **Writer failures** — if `writer` returns a non-nil error, `PutByKey` returns that error unchanged and the cache is left untouched. If `writer` returns `(nil, nil)`, `PutByKey` returns `ErrNilValue` and the cache is left untouched — the cache is never set to a nil value.
 - **`GetManyByKey` load failures** — if `loadMissing` returns a non-nil error, `GetManyByKey` returns that error wrapped, with a nil result map — even the keys that were already cache hits are discarded, matching `GetByKey`'s "a failed load fails the call" behavior.
 - **`GetManyByKey` batch-read failures** — if the backend's batch read fails, every requested key is treated as a miss and loaded via `loadMissing`, exactly as if none of them were cached; the batch-read failure itself never surfaces to the caller.
 - **EvictByKey failures** — if a backend `Delete` call fails, the error is returned to the caller so it can retry or alert.
@@ -253,7 +253,7 @@ fmt.Println(saved.Name, outcome)
 value to your own source of truth, then caches exactly the value `writer` returned — so a `GetByKey` for `"u_456"`
 right after this `PutByKey` is served from cache with no database round trip. If `writer` returns a non-nil error,
 `PutByKey` returns that error unchanged and the cache stays untouched. If `writer` returns `(nil, nil)`, `PutByKey` returns
-`ErrNilWrite`, because the cache is never set to a nil value. Unlike `GetByKey`'s loader, `writer` is **never**
+`ErrNilValue`, because the cache is never set to a nil value. Unlike `GetByKey`'s loader, `writer` is **never**
 deduplicated: two concurrent `PutByKey` calls for the same key are two distinct writes, and singleflight would
 silently drop one of them. `outcome` is `Written` or `WrittenNotCached` — see [Outcomes](#outcomes).
 
@@ -540,12 +540,14 @@ defer func() { _ = mgr.Shutdown(context.Background()) }()
 ```
 
 When `WithOTLP` is configured, every cache registered on the manager gets its own set of counters —
-`smartcache.<name>.hit`, `.loaded`, `.loaded_not_cached`, `.negative_hit`, `.load_error`, `.written`,
+`smartcache.<name>.hit`, `.loaded`, `.loaded_not_cached`, `.negative_hit`, `.load_error`, `.load_shared`, `.written`,
 `.written_not_cached`, `.deleted`, `.deleted_not_evicted`, `.evict` — plus a `smartcache.<name>.load_latency` histogram (seconds), exported over OTLP
 gRPC on a background interval (default 15s), fire-and-forget. Metrics are never labeled by cache key — only by
 the cache's registered name — so cardinality stays bounded regardless of traffic. Call `Manager.Shutdown` on
 process exit to flush the final batch; it is a no-op when `WithOTLP` was never configured, so callers that don't
 need metrics pay no lifecycle cost.
+
+The `.load_shared` counter counts each caller whose cold load was shared with another concurrent caller on the same key (singleflight). It is 0 when singleflight is disabled or no two callers overlapped.
 
 The `.evict` counter counts evictions requested or performed: `EvictByKey` adds 1, `EvictManyByKey` adds the number of keys it was given, and `EvictByKeyPrefix` adds the number of entries it removed (keys for a plain cache, records for an alias group). `EvictByKeyPrefix` adds nothing when it removes none, including when it returns an error before removing anything. The `.deleted` and `.deleted_not_evicted` counters count Delete outcomes. Every Delete method adds to `.evict` through the same eviction path.
 
@@ -792,7 +794,7 @@ only ones that **panic** (programming errors caught at construction) rather than
 | Sentinel | Raised by | When |
 |---|---|---|
 | `ErrNotFound` | `GetByKey` / `GetManyByKey` return it; your loader returns it | A cacheable "not found". Your loader returns it to mark a not-found (this is what enables negative caching); `GetByKey` returns it to you. Detect with `errors.Is(err, smartcache.ErrNotFound)`. |
-| `ErrNilWrite` | `Put`, `PutByKey`, `PutAliased` (writer returned `(nil, nil)`); `Set`, `SetAliased`, `Evict`, `Delete` (nil value passed) | The cache is never set to a nil value. `SetByKey` does not check for nil. |
+| `ErrNilValue` | `Put`, `PutByKey`, `PutAliased` (writer returned `(nil, nil)`); `SetByKey`, `SetAliased`, `Delete` (nil value passed); `GetByKey`, `GetByAlias` (loader returned `(nil, nil)`); `GetManyByKey` (`loadMissing` returned a nil entry) | The cache never stores nil, and nothing is cached when this is returned. Signal "does not exist" with `ErrNotFound`, or leave the key out of the `GetManyByKey` map. |
 | `ErrNotUniqueKeyed` | `Put` / `Set` / `Evict` / `Delete` (returned) | `T` does not implement `UniqueKeyed`, or its key is empty, but a value-derived method was called. |
 | `ErrInvalidTTL` | `Register` (returned) | The resolved `TTL <= 0` and `AllowInfinite` is false. |
 | `ErrInvalidJitterFraction` | `Register` (returned) | The resolved jitter fraction is outside `[0, 1)`. |

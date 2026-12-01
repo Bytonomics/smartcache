@@ -406,9 +406,9 @@ func TestPut_WriterError_PropagatedNotCached(t *testing.T) {
 	}
 }
 
-// TestPut_WriterNilValue_ErrNilWrite verifies a writer returning (nil, nil)
-// is rejected with ErrNilWrite and the cache is left untouched.
-func TestPut_WriterNilValue_ErrNilWrite(t *testing.T) {
+// TestPut_WriterNilValue_ErrNilValue verifies a writer returning (nil, nil)
+// is rejected with ErrNilValue and the cache is left untouched.
+func TestPut_WriterNilValue_ErrNilValue(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -427,8 +427,8 @@ func TestPut_WriterNilValue_ErrNilWrite(t *testing.T) {
 	if val != nil {
 		t.Errorf("Put value: got %v, want nil", val)
 	}
-	if !errors.Is(err, smartcache.ErrNilWrite) {
-		t.Errorf("Put error: got %v, want smartcache.ErrNilWrite", err)
+	if !errors.Is(err, smartcache.ErrNilValue) {
+		t.Errorf("Put error: got %v, want smartcache.ErrNilValue", err)
 	}
 	if outcome != smartcache.Written {
 		t.Errorf("Put outcome: got %v, want Written", outcome)

@@ -99,6 +99,7 @@ type cacheMetrics struct {
 	loadedNotCached   metric.Int64Counter
 	negativeHit       metric.Int64Counter
 	loadError         metric.Int64Counter
+	loadShared        metric.Int64Counter
 	written           metric.Int64Counter
 	writtenNotCached  metric.Int64Counter
 	deleted           metric.Int64Counter
@@ -129,6 +130,9 @@ func newCacheMetrics(meter metric.Meter, name string) (*cacheMetrics, error) {
 		return nil, err
 	}
 	if m.loadError, err = meter.Int64Counter("smartcache." + name + ".load_error"); err != nil {
+		return nil, err
+	}
+	if m.loadShared, err = meter.Int64Counter("smartcache." + name + ".load_shared"); err != nil {
 		return nil, err
 	}
 	if m.written, err = meter.Int64Counter("smartcache." + name + ".written"); err != nil {
@@ -184,6 +188,14 @@ func (m *cacheMetrics) recordLoadError(ctx context.Context) {
 		return
 	}
 	m.loadError.Add(ctx, 1)
+}
+
+// recordLoadShared counts one caller whose load was shared with at least one other concurrent caller.
+func (m *cacheMetrics) recordLoadShared(ctx context.Context) {
+	if m == nil {
+		return
+	}
+	m.loadShared.Add(ctx, 1)
 }
 
 func (m *cacheMetrics) recordLoadLatencySeconds(ctx context.Context, s float64) {

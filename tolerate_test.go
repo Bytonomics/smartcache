@@ -230,7 +230,7 @@ func TestTolerateCacheErrors_Matrix(t *testing.T) {
 			c := alias(t, faultAliasStore{AliasCacheStore: delMemAliasStore(t), putErr: cause}, tol)
 			return smartcache.Written, c.SetAliased(context.Background(), "app-1::u1", email, user())
 		}},
-		{name: "Set nil value", kind: "db", cause: smartcache.ErrNilWrite, run: func(t *testing.T, tol bool) (smartcache.Outcome, error) {
+		{name: "Set nil value", kind: "db", cause: smartcache.ErrNilValue, run: func(t *testing.T, tol bool) (smartcache.Outcome, error) {
 			c := plainUser(t, memstore.New(), tol)
 			return smartcache.Written, c.Set(context.Background(), nil)
 		}},
