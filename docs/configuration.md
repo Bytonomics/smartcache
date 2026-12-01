@@ -77,7 +77,8 @@ An empty prefix returns `ErrEmptyPrefix`.
 Give each cache its own prefix, because caches with one prefix share entries.
 
 `AllowInfinite` has no manager default.
-When true, a TTL of zero or less means the entry never expires.
+When true, a TTL of zero means the entry never expires.
+A negative TTL goes to the store as is. `redisstore` reads `-1` as `KEEPTTL`, which keeps the current expiry of an existing key.
 The positive TTL is then not jittered.
 
 `Codec` is an interface, not a pointer.

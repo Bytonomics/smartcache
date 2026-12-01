@@ -278,7 +278,7 @@ func readManyUsers(ctx context.Context, users *smartcache.Cache[User], ids []str
 ### How GetManyByKey works
 
 1. smartcache removes duplicate keys. It keeps the order of first appearance.
-2. It reads all keys from the cache. It uses one batch read when the store supports it.
+2. It reads all keys from the cache. A plain cache uses one batch read when the store supports it. An alias-group cache reads one key at a time.
 3. Cached values are served. Cached not-found markers are served as "not found".
 4. It collects every other key into one slice. A key that fails to decode counts as a miss.
 5. It calls `loadMissing` once with that slice. It never calls it once per key.
