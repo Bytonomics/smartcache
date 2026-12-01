@@ -33,6 +33,8 @@ type shutdownFlusher interface {
 type Manager struct {
 	store    CacheStore
 	defaults managerDefaults
+	// tolerateCacheErrors is set by WithTolerateCacheErrors and copied into every cache Register builds.
+	tolerateCacheErrors bool
 
 	mu       sync.Mutex
 	registry map[string]struct{}
@@ -97,6 +99,13 @@ func WithDefaultDisableSingleflight(b bool) ManagerOption {
 // WithDefaultCodec sets the default codec (caches fall back to JSON when nil).
 func WithDefaultCodec(c Codec) ManagerOption {
 	return func(m *Manager) error { m.defaults.codec = c; return nil }
+}
+
+// WithTolerateCacheErrors tolerates cache-layer failures for every cache on the manager: a call returns nil for
+// them, and its result and Outcome are unchanged. Without this option, a cache-layer failure is returned as
+// ErrCacheFailed wrapping the cause. Database-layer failures and argument errors are returned either way.
+func WithTolerateCacheErrors() ManagerOption {
+	return func(m *Manager) error { m.tolerateCacheErrors = true; return nil }
 }
 
 // WithOTLP enables OpenTelemetry OTLP metric export. It returns an error if the
@@ -225,6 +234,7 @@ func Register[T any](m *Manager, name string, opts *EntityOptions) (*Cache[T], e
 			NegativeTTL:         negativeTTL,
 			Codec:               codec,
 			DisableSingleflight: disableSF,
+			TolerateCacheErrors: m.tolerateCacheErrors,
 		},
 		codec:          codec,
 		group:          group,
@@ -260,11 +270,7 @@ func RegisterAliasGroup[T any](m *Manager, name string, opts *EntityOptions) (*C
 	if err != nil {
 		return nil, err
 	}
-	c.aliasOps = aliasStore.AliasGroup(c.opts.Prefix, mode)
-	if pa, ok := c.aliasOps.(PrefixAliasOps); ok {
-		c.prefixAlias = pa
-	}
-	c.isAliasGroup = true
+	c.bindAliasGroup(aliasStore, mode)
 	return c, nil
 }
 

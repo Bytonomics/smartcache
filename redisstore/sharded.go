@@ -31,6 +31,8 @@ var shardedPointerCDelScript string
 type shardedOps struct {
 	conn RedisConn
 	ns   string
+	// scanner runs EvictByPrimaryPrefix. It is never nil: New requires a KeyScanner connection.
+	scanner KeyScanner
 }
 
 var (
@@ -46,12 +48,12 @@ func (o *shardedOps) GetValue(ctx context.Context, primary string) ([]byte, erro
 	return b, err
 }
 
-func (o *shardedOps) PutValue(ctx context.Context, primary string, val []byte, ttl time.Duration) error {
+func (o *shardedOps) SetValue(ctx context.Context, primary string, val []byte, ttl time.Duration) error {
 	keys := []string{keyspace.ValueKey(o.ns, primary, true), keyspace.MembersKey(o.ns, primary, true)}
 	return o.conn.Eval(ctx, shardedPutScript, keys, val, ttl.Milliseconds(), "", "").Err()
 }
 
-func (o *shardedOps) PutByAlias(ctx context.Context, primary string, ref smartcache.AliasRef, val []byte, ttl time.Duration) error {
+func (o *shardedOps) SetByAlias(ctx context.Context, primary string, ref smartcache.AliasRef, val []byte, ttl time.Duration) error {
 	keys := []string{keyspace.ValueKey(o.ns, primary, true), keyspace.MembersKey(o.ns, primary, true)}
 	if err := o.conn.Eval(ctx, shardedPutScript, keys, val, ttl.Milliseconds(), ref.Field, ref.Value).Err(); err != nil {
 		return err
@@ -117,5 +119,5 @@ func (o *shardedOps) EvictByAlias(ctx context.Context, ref smartcache.AliasRef) 
 // EvictByPrimaryPrefix evicts every record whose primary key starts with primaryPrefix, one
 // EvictByPrimary per record. It returns the number of records evicted.
 func (o *shardedOps) EvictByPrimaryPrefix(ctx context.Context, primaryPrefix string) (int64, error) {
-	return evictByPrimaryPrefix(ctx, o.conn, o.ns, true, primaryPrefix, o.EvictByPrimary)
+	return evictByPrimaryPrefix(ctx, o.scanner, o.ns, true, primaryPrefix, o.EvictByPrimary)
 }

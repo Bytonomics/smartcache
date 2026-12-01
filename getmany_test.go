@@ -36,11 +36,11 @@ func TestGetMany_AllHits_NoLoad(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	if err := c.PutValueByKey(ctx, "a", &sample{N: 1}); err != nil {
-		t.Fatalf("PutValue a failed: %v", err)
+	if err := c.SetByKey(ctx, "a", &sample{N: 1}); err != nil {
+		t.Fatalf("Set a failed: %v", err)
 	}
-	if err := c.PutValueByKey(ctx, "b", &sample{N: 2}); err != nil {
-		t.Fatalf("PutValue b failed: %v", err)
+	if err := c.SetByKey(ctx, "b", &sample{N: 2}); err != nil {
+		t.Fatalf("Set b failed: %v", err)
 	}
 
 	loadMissing := func(ctx context.Context, missing []string) (map[string]*sample, error) {
@@ -74,8 +74,8 @@ func TestGetMany_PartialMiss_OneBatchedLoad(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	if err := c.PutValueByKey(ctx, "a", &sample{N: 1}); err != nil {
-		t.Fatalf("PutValue a failed: %v", err)
+	if err := c.SetByKey(ctx, "a", &sample{N: 1}); err != nil {
+		t.Fatalf("Set a failed: %v", err)
 	}
 
 	var loadCalls int
@@ -178,8 +178,8 @@ func TestGetMany_NFallback_WhenNotBatchStore(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	if err := c.PutValueByKey(ctx, "a", &sample{N: 1}); err != nil {
-		t.Fatalf("PutValue failed: %v", err)
+	if err := c.SetByKey(ctx, "a", &sample{N: 1}); err != nil {
+		t.Fatalf("Set failed: %v", err)
 	}
 
 	loadMissing := func(ctx context.Context, missing []string) (map[string]*sample, error) {
@@ -220,8 +220,8 @@ func TestGetMany_BatchReadError_TreatedAsMiss(t *testing.T) {
 	}
 
 	out, err := c.GetManyByKey(ctx, []string{"a", "b"}, loadMissing)
-	if err != nil {
-		t.Fatalf("GetMany should not fail on a batch-read error: %v", err)
+	if !errors.Is(err, smartcache.ErrCacheFailed) {
+		t.Fatalf("GetMany batch-read error: got %v, want ErrCacheFailed (the loaded values are still returned)", err)
 	}
 	if loadCalls != 1 {
 		t.Errorf("loadMissing calls: got %d, want 1 (batch-read error must be treated as a total miss)", loadCalls)
@@ -283,8 +283,8 @@ func TestGetMany_CorruptEntry_Reloads(t *testing.T) {
 	}
 
 	out, err := c.GetManyByKey(ctx, []string{"a"}, loadMissing)
-	if err != nil {
-		t.Fatalf("GetMany failed: %v", err)
+	if !errors.Is(err, smartcache.ErrCacheFailed) {
+		t.Fatalf("GetMany corrupt entry: got %v, want ErrCacheFailed (the reloaded value is still returned)", err)
 	}
 	if loadCalls != 1 {
 		t.Errorf("loadMissing calls: got %d, want 1 (corrupt entry should be treated as a miss)", loadCalls)

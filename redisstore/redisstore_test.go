@@ -48,6 +48,11 @@ type fakeConn struct {
 
 var _ redisstore.RedisConn = (*fakeConn)(nil)
 
+// ScanKeys makes fakeConn a KeyScanner so New accepts it. The store tests never scan, so it finds no keys.
+func (f *fakeConn) ScanKeys(context.Context, string, func(keys []string) error) error {
+	return nil
+}
+
 func (f *fakeConn) Get(ctx context.Context, key string) *redis.StringCmd {
 	return redis.NewStringResult(f.getVal, f.getErr)
 }

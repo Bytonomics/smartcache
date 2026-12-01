@@ -79,6 +79,14 @@ Bulk delete by a shared key prefix.
 |---|---|---|
 | [Bulk delete by key prefix](#bulk-delete-by-key-prefix) | ✅ | Evict every entry whose key starts with a prefix. |
 
+### Milestone 5: Delete callbacks
+
+Run your delete, then evict, in one call.
+
+| Feature | Status | In short |
+|---|---|---|
+| [Delete callbacks](#delete-callbacks) | ✅ | Delete via your deleter, then evict. |
+
 ---
 
 ## Planned
@@ -184,6 +192,9 @@ Point a manager at an OpenTelemetry endpoint and it exports per-cache counters (
 
 ### Bulk delete by key prefix
 Delete every entry of a cache whose key starts with a given prefix, in one call — for example everything cached for one tenant when its keys are built as `<tenantID>::<id>`. It works for plain caches and for alias-group caches (where the prefix applies to the primary key and each record is removed together with its members hash and alias pointers). The prefix is literal, an empty prefix is rejected, and a prefix containing the wildcard '*' is rejected, and a store without the capability reports that it is unsupported. `memstore` and `redisstore` both implement it; on Redis it uses `SCAN` and one `DEL` per key, so it is meant for rare bulk operations such as erasing a tenant, not for the request hot path. The eviction counter grows by the number of entries removed.
+
+### Delete callbacks
+Pass a deleter that removes the row from your source of truth. smartcache runs it first, then evicts. A failed delete evicts nothing, so live rows stay cached.
 
 ### Serve-stale-while-refreshing
 Problem: when an entry expires, the next reader waits for a fresh load (a latency spike), and if the source is down the read fails. This gives an entry a soft and a hard expiry: past the soft expiry the value is stale-but-usable — return it at once and refresh in the background; only past the hard expiry is it gone. If a refresh fails, keep serving the last good value. Value: no latency spike at expiry, and reads survive a brief source outage.

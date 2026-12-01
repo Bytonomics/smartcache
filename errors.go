@@ -26,10 +26,10 @@ var (
 	// Register panics with it instead of returning it.
 	ErrPointerType = errors.New("smartcache: T must not itself be a pointer type")
 
-	// ErrNilWrite is returned by Put when writer succeeds (nil error) but
-	// returns a nil value. The cache is never set to nil, so this is treated
-	// as a contract violation, not a cacheable state.
-	ErrNilWrite = errors.New("smartcache: writer returned a nil value with no error")
+	// ErrNilWrite is returned when a nil value reaches a write path. Put, PutByKey, and PutAliased return it
+	// when the writer returns (nil, nil). Set, SetAliased, Evict, and Delete return it when they are passed
+	// a nil value. The cache is never set to nil, so this is a contract violation, not a cacheable state.
+	ErrNilWrite = errors.New("smartcache: nil value (a writer returned no value, or a nil value was passed)")
 
 	// ErrNilStore is returned by NewManager when the CacheStore is nil.
 	ErrNilStore = errors.New("smartcache: store must not be nil")
@@ -52,7 +52,7 @@ var (
 	ErrInvalidJitterFraction = errors.New("smartcache: jitter fraction must be in [0, 1)")
 
 	// ErrNotAliasGroup is returned when an alias-only method (GetByAlias, PutAliased,
-	// PutAliasedValue, EvictByAlias) is called on a cache that was not created with
+	// SetAliased, EvictByAlias) is called on a cache that was not created with
 	// RegisterAliasGroup.
 	ErrNotAliasGroup = errors.New("smartcache: cache is not an alias group")
 
@@ -60,9 +60,9 @@ var (
 	// store does not implement AliasCacheStore.
 	ErrAliasingNotSupported = errors.New("smartcache: store does not implement AliasCacheStore")
 
-	// ErrNotUniqueKeyed is returned by the value-derived methods (Put/PutValue/Evict that take a
+	// ErrNotUniqueKeyed is returned by the value-derived methods (Put/Set/Evict/Delete that take a
 	// value instead of a key) when the cached type T does not implement UniqueKeyed. The *ByKey
-	// variants (GetByKey/PutByKey/PutValueByKey/EvictByKey/EvictManyByKey/GetManyByKey) work for any T.
+	// variants (GetByKey/PutByKey/SetByKey/EvictByKey/EvictManyByKey/GetManyByKey) work for any T.
 	ErrNotUniqueKeyed = errors.New("smartcache: value type does not implement UniqueKeyed (CacheUniqueKey() string)")
 
 	// ErrEmptyKeyPrefix is returned by EvictByKeyPrefix when keyPrefix is empty. An empty prefix
@@ -76,4 +76,14 @@ var (
 
 	// ErrWildcardKeyPrefix is returned by EvictByKeyPrefix when keyPrefix contains the wildcard '*'. A key prefix is always literal; rejecting '*' means a caller can never ask for a pattern.
 	ErrWildcardKeyPrefix = errors.New("smartcache: key prefix must not contain the wildcard '*'")
+
+	// ErrCacheFailed marks a failure in the cache layer only. Guarantee: if errors.Is(err, ErrCacheFailed) then the
+	// callback succeeded and the returned value is valid. A database error (or ErrNotFound) is returned alone and
+	// never matches ErrCacheFailed. A callback must not return an error wrapping ErrCacheFailed, because it would be
+	// returned unchanged. With TolerateCacheErrors set, the call returns nil for a cache failure.
+	ErrCacheFailed = errors.New("smartcache: cache layer failed")
+
+	// ErrNilDeleter is returned by the Delete methods when the deleter (or keys deleter) is nil. A nil
+	// deleter is a programming error; it is rejected instead of evicting without deleting anything.
+	ErrNilDeleter = errors.New("smartcache: deleter must not be nil")
 )

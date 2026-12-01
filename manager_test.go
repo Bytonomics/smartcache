@@ -93,8 +93,8 @@ func TestRegister_DefaultPrefixFromName(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	if err := c.PutValueByKey(ctx, "42", &sample{N: 1}); err != nil {
-		t.Fatalf("PutValue failed: %v", err)
+	if err := c.SetByKey(ctx, "42", &sample{N: 1}); err != nil {
+		t.Fatalf("Set failed: %v", err)
 	}
 	if len(store.setKeys) == 0 || store.setKeys[len(store.setKeys)-1] != "bc::user::42" {
 		t.Errorf("stored key: got %v, want last entry %q (default prefix is the registered name)", store.setKeys, "bc::user::42")
@@ -115,8 +115,8 @@ func TestRegister_PrefixOverride(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	if err := c.PutValueByKey(ctx, "42", &sample{N: 1}); err != nil {
-		t.Fatalf("PutValue failed: %v", err)
+	if err := c.SetByKey(ctx, "42", &sample{N: 1}); err != nil {
+		t.Fatalf("Set failed: %v", err)
 	}
 	if len(store.setKeys) == 0 || store.setKeys[len(store.setKeys)-1] != "bc::custom::42" {
 		t.Errorf("stored key: got %v, want last entry %q", store.setKeys, "bc::custom::42")
@@ -153,8 +153,8 @@ func TestRegister_InheritVsOverride(t *testing.T) {
 		t.Fatalf("Register(inherited) failed: %v", err)
 	}
 	ctx := context.Background()
-	if err := inherited.PutValueByKey(ctx, "k", &sample{N: 1}); err != nil {
-		t.Fatalf("PutValue failed: %v", err)
+	if err := inherited.SetByKey(ctx, "k", &sample{N: 1}); err != nil {
+		t.Fatalf("Set failed: %v", err)
 	}
 	if got := store.lastTTL(); got != time.Hour {
 		t.Errorf("inherited TTL: got %v, want %v (manager default)", got, time.Hour)
@@ -164,8 +164,8 @@ func TestRegister_InheritVsOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Register(overridden) failed: %v", err)
 	}
-	if err := overridden.PutValueByKey(ctx, "k", &sample{N: 1}); err != nil {
-		t.Fatalf("PutValue failed: %v", err)
+	if err := overridden.SetByKey(ctx, "k", &sample{N: 1}); err != nil {
+		t.Fatalf("Set failed: %v", err)
 	}
 	if got := store.lastTTL(); got != 30*time.Minute {
 		t.Errorf("overridden TTL: got %v, want %v (EntityOptions override)", got, 30*time.Minute)
@@ -250,8 +250,8 @@ func TestRegister_CodecOverride(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	if err := c.PutValueByKey(ctx, "k", &sample{N: 42}); err != nil {
-		t.Fatalf("PutValue failed: %v", err)
+	if err := c.SetByKey(ctx, "k", &sample{N: 42}); err != nil {
+		t.Fatalf("Set failed: %v", err)
 	}
 	if codec.calls == 0 {
 		t.Error("custom codec's Marshal was never called")

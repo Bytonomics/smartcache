@@ -16,8 +16,8 @@
 // the caller's batch loader at most once for whatever keys are not already
 // cached.
 //
-// The library performs no logging itself: Get, GetMany, and Put return an
-// Outcome so the caller can meter cache-hit rate and detect populate failures
+// The library performs no logging itself: the Get, Put, and Delete methods
+// return an Outcome so the caller can meter cache-hit rate and detect populate failures
 // without any of the library's own log lines. A Manager can optionally be
 // configured with WithOTLP to export per-cache metrics (hit/miss/load/evict
 // counters and a load-latency histogram) over OpenTelemetry OTLP, fire-and-

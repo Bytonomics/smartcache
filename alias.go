@@ -14,7 +14,7 @@ type AliasRef struct {
 
 // UniqueKeyed is implemented by a value type T cached with a unique key. The library uses
 // CacheUniqueKey() to (a) learn a value's primary key on a GetByAlias read-through miss (alias
-// groups), and (b) derive the storage/evict key in the value-derived methods Put/PutValue/Evict
+// groups), and (b) derive the storage/evict key in the value-derived methods Put/Set/Evict/Delete
 // on any cache. The unique key is a SYMBOLIC identity for the cached structure — it need not equal
 // the DB primary key and MAY be a composite (e.g. "provider:subscriptionID").
 type UniqueKeyed interface {
@@ -44,10 +44,10 @@ const (
 // mismatch) is signalled by returning ErrStoreMiss.
 type AliasOps interface {
 	GetValue(ctx context.Context, primary string) ([]byte, error)
-	PutValue(ctx context.Context, primary string, val []byte, ttl time.Duration) error
+	SetValue(ctx context.Context, primary string, val []byte, ttl time.Duration) error
 	EvictByPrimary(ctx context.Context, primary string) error
 	GetByAlias(ctx context.Context, ref AliasRef) ([]byte, error)
-	PutByAlias(ctx context.Context, primary string, ref AliasRef, val []byte, ttl time.Duration) error
+	SetByAlias(ctx context.Context, primary string, ref AliasRef, val []byte, ttl time.Duration) error
 	EvictByAlias(ctx context.Context, ref AliasRef) error
 }
 

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Bytonomics/smartcache"
 	"github.com/Bytonomics/smartcache/internal/keyspace"
 )
 
@@ -16,19 +15,16 @@ import (
 // expired but whose members hash remains is still cleaned up. Each record is then evicted through
 // evict, which is the strategy's own EvictByPrimary (the single-record cascade). Primaries are
 // evicted in sorted order. It returns the number of records evicted without error, and the joined
-// eviction errors. A scan error aborts before any record is evicted.
+// eviction errors. A scan error aborts before any record is evicted. sc is never nil: New panics
+// unless the connection implements KeyScanner.
 func evictByPrimaryPrefix(
 	ctx context.Context,
-	conn RedisConn,
+	sc KeyScanner,
 	ns string,
 	sharded bool,
 	pkPrefix string,
 	evict func(ctx context.Context, primary string) error,
 ) (int64, error) {
-	sc, ok := conn.(KeyScanner)
-	if !ok {
-		return 0, smartcache.ErrPrefixEvictNotSupported
-	}
 	pks := make(map[string]struct{})
 	collect := func(m keyspace.Match, primaryOf func(string, string, bool) (string, bool)) error {
 		return sc.ScanKeys(ctx, matchPattern(m), func(keys []string) error {
