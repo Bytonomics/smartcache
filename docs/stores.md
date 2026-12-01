@@ -85,6 +85,12 @@ The prefix is literal.
 Treat every character in it as plain text, never as a glob pattern.
 Implementations often scan the keyspace, so use prefix deletion for rare bulk work only.
 
+A store can fail to scan at run time.
+It can then return an error that wraps `smartcache.ErrPrefixEvictNotSupported`.
+The cache then returns that error without the `ErrCacheFailed` tag.
+`DeleteByKeyPrefix` still runs your deleter first and adds the tag.
+`redisstore` does this for a refused `SCAN`. See [redisstore](#redisstore).
+
 ### AliasCacheStore
 
 An alias-group cache holds one value that you can look up by several keys.
@@ -286,7 +292,9 @@ Its behavior depends on the client type.
 - Any other client is scanned once.
 - `ScanAll` serializes the calls to `fn`, so `fn` never runs concurrently.
 - The first error that `fn` returns stops the scan on every node.
-- A failed `SCAN` call is wrapped with the text `redisstore: scan:`.
+- A failed `SCAN` on a cluster names the failing node: `redisstore: scan node <addr>: <cause>`.
+- A failed `SCAN` on a single node reads `redisstore: scan: <cause>`.
+- The cause stays reachable with `errors.Is`.
 - Each `SCAN` call sends a `COUNT` hint of 100. A batch can still hold more or fewer keys.
 
 For a cluster, embed `redis.UniversalClient` in the adapter and pass your cluster client to it.
@@ -316,6 +324,31 @@ func newClusterStore(addrs []string) smartcache.CacheStore {
 	return redisstore.New(scanConn{cluster})
 }
 ```
+
+### When Redis refuses SCAN
+
+The Redis ACL user needs the `SCAN` command.
+Without it, prefix eviction cannot run.
+
+`redisstore` classifies every error from `ScanKeys` during prefix eviction.
+This covers your own `KeyScanner` adapter too, so the adapter needs no extra code.
+
+| `SCAN` error | Result |
+|---|---|
+| `NOPERM` permission refusal | Matches `smartcache.ErrPrefixEvictNotSupported` |
+| Reply `unknown command 'scan'` (a proxy that does not forward `SCAN`) | Matches `smartcache.ErrPrefixEvictNotSupported` |
+| Any other error | Stays generic. Matches `smartcache.ErrCacheFailed` only. |
+
+Other errors include a timeout, a node that is down, or a canceled context.
+The reply must name `scan` exactly.
+An unknown `hscan`, or another command's error, does not match.
+The original Redis error stays reachable with `errors.Is`.
+
+`EvictByKeyPrefix` returns the unsupported error without `smartcache.ErrCacheFailed`.
+`DeleteByKeyPrefix` runs your deleter first, then returns `DeletedNotEvicted`.
+Its error matches both `smartcache.ErrPrefixEvictNotSupported` and `smartcache.ErrCacheFailed`.
+The database row is gone, and cached entries stay until their TTL ends.
+[deleting.md](deleting.md) has the partial-count rules.
 
 ## Codec
 

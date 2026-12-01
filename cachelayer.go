@@ -153,11 +153,21 @@ func (c *Cache[T]) evictPrefixRaw(ctx context.Context, keyPrefix string) (int64,
 			return 0, ErrPrefixEvictNotSupported
 		}
 		n, err := c.prefixAlias.EvictByPrimaryPrefix(ctx, keyPrefix)
-		return n, cacheFailure("evict", err)
+		return n, prefixEvictFailure(err)
 	}
 	if c.prefixStore == nil {
 		return 0, ErrPrefixEvictNotSupported
 	}
 	n, err := c.prefixStore.DeleteByPrefix(ctx, keyspace.NonAliasKeyPrefix(c.opts.Prefix, keyPrefix))
-	return n, cacheFailure("evict", err)
+	return n, prefixEvictFailure(err)
+}
+
+// prefixEvictFailure tags a failure of prefix eviction. A store that cannot prefix-evict is a contract error,
+// not a cache failure, so an error that matches ErrPrefixEvictNotSupported is returned untagged, the same as a
+// store that has no prefix eviction at all. Every other error is tagged by cacheFailure.
+func prefixEvictFailure(err error) error {
+	if errors.Is(err, ErrPrefixEvictNotSupported) {
+		return err
+	}
+	return cacheFailure("evict", err)
 }

@@ -127,7 +127,7 @@ func main() {
 	fmt.Printf("Result: %+v\n", *user)
 	fmt.Printf("Outcome: %s  (served from what Set stored; the loader above was never invoked)\n\n", outcome)
 
-	fmt.Println("=== Step 5: Put \"u_3\" through a writer function (write-through) ===")
+	fmt.Println("=== Step 5: Put \"u_3\" through a writer function (database first, then cache) ===")
 	fmt.Println("Put is for when the write itself should go through smartcache: it calls your")
 	fmt.Println("writer function to persist the value to the source of truth, then caches exactly")
 	fmt.Println("the value writer returned. Unlike Get's loader, writer is never deduplicated —")

@@ -23,8 +23,9 @@ Every method follows the same five rules.
 4. If you build the manager with `smartcache.WithTolerateCacheErrors()`, a cache-layer failure returns `nil` instead. Callback errors and argument errors are still returned.
 5. The library never logs. You decide what to log.
 
-An argument error is a bug in the calling code. Examples are a nil deleter or an empty key prefix.
-An argument error is returned bare. It never matches `smartcache.ErrCacheFailed`.
+An argument error is a bug in the calling code. Examples are a nil callback or an empty key prefix.
+An argument error never matches `smartcache.ErrCacheFailed`.
+It is returned bare. The exception is `ErrNilCallback`, which is wrapped with the argument and method name.
 
 One more rule covers wiring. `redisstore.New` panics with `redisstore.ErrKeyScannerRequired` when the connection cannot scan keys.
 See [stores.md](stores.md).
@@ -206,6 +207,7 @@ In each list, "matches `ErrCacheFailed`" means the error is `nil` when tolerated
 
 ### Reads
 
+- `GetByKey`, `GetByAlias` and `GetManyByKey` return `ErrNilCallback` for a nil loader or `loadMissing`. This check comes first. `GetManyByKey` returns a `nil` map, even when `keys` is empty.
 - `GetByKey` runs the loader on a miss. It also runs the loader when the read fails or the cached bytes cannot be decoded. The cache failure is reported after the loader succeeds.
 - `GetByKey` returns a loader error unchanged. The loader error wins over a failed read. A not-found error, even a wrapped one, is returned unchanged. A failed negative-cache write does not change it.
 - `GetByKey` returns `ErrNilValue` when the loader returns `(nil, nil)`. It caches nothing.
@@ -219,7 +221,8 @@ In each list, "matches `ErrCacheFailed`" means the error is `nil` when tolerated
 
 ### Writes
 
-- `PutByKey` always runs the writer. A writer error is returned unchanged and nothing is cached.
+- `PutByKey`, `Put` and `PutAliased` return `ErrNilCallback` for a nil writer. This check comes first, before `ErrNotAliasGroup`. The writer does not run.
+- `PutByKey` runs the writer first. A writer error is returned unchanged and nothing is cached.
 - `PutByKey` returns `ErrNilValue` when the writer returns `(nil, nil)`.
 - `PutByKey` returns the written value, the outcome `WrittenNotCached` and an `ErrCacheFailed` error when encoding or caching fails.
 - `Put` derives the key from the value after the writer succeeds. If the key cannot be derived, the write has already committed. `Put` returns the value with `WrittenNotCached`. The error matches both `ErrCacheFailed` and `ErrNotUniqueKeyed`.
@@ -236,34 +239,95 @@ In each list, "matches `ErrCacheFailed`" means the error is `nil` when tolerated
 - `Evict` returns `ErrNilValue` or `ErrNotUniqueKeyed` bare when it cannot derive a key.
 - `EvictByAlias` returns `ErrNotAliasGroup` bare on a plain cache.
 - `EvictByKeyPrefix` returns `ErrEmptyKeyPrefix` or `ErrWildcardKeyPrefix` bare, before it does any work.
-- `EvictByKeyPrefix` returns `ErrPrefixEvictNotSupported` bare when the store cannot delete by prefix.
-- `EvictByKeyPrefix` returns the count removed so far and an `ErrCacheFailed` error when the store fails partway.
+- `EvictByKeyPrefix` returns `ErrPrefixEvictNotSupported` bare when the store cannot delete by prefix. A refused or unknown Redis `SCAN` gives the same bare error. It does not match `ErrCacheFailed`.
+- `EvictByKeyPrefix` returns the count removed so far and an `ErrCacheFailed` error. This happens when the store fails partway with any other error.
 
 ### Deletes
 
-- Every delete method returns `ErrNilDeleter` bare for a nil deleter. The deleter does not run.
+- Every delete method returns `ErrNilCallback` for a nil deleter or keys deleter. This check comes first. The deleter does not run.
 - `DeleteByKey` runs the deleter. A deleter error is returned unchanged and the cache entry stays.
 - `DeleteByKey` returns `DeletedNotEvicted` and an `ErrCacheFailed` error when the deleter succeeded but the eviction failed. The stale entry expires with its TTL.
 - `Delete` derives the key first. If it cannot, it returns `ErrNilValue` or `ErrNotUniqueKeyed` bare and does not run the deleter.
 - `DeleteManyByKey` returns a keys deleter error unchanged. It evicts nothing, even if the keys deleter also returned keys.
 - `DeleteManyByKey` evicts every other key when one eviction fails. It then returns `DeletedNotEvicted` and an `ErrCacheFailed` error. An empty key list returns `Deleted`.
 - `DeleteByAlias` returns `ErrNotAliasGroup` bare before the deleter runs.
-- `DeleteByKeyPrefix` checks its arguments first. A nil deleter, an empty prefix and a wildcard prefix return their bare errors before the deleter runs.
-- `DeleteByKeyPrefix` runs the deleter even when the store cannot delete by prefix. It then returns `DeletedNotEvicted`. The error matches both `ErrCacheFailed` and `ErrPrefixEvictNotSupported`.
+- `DeleteByKeyPrefix` checks its arguments first. A nil deleter, an empty prefix and a wildcard prefix return their errors before the deleter runs.
+- `DeleteByKeyPrefix` runs the deleter even when the store cannot delete by prefix. It does the same when Redis refuses `SCAN`. It then returns `DeletedNotEvicted`. The error matches both `ErrCacheFailed` and `ErrPrefixEvictNotSupported`.
 - `DeleteByKeyPrefix` returns the count removed so far when the eviction fails partway.
 
 ## Argument errors
 
 These errors are bugs in the calling code.
-They are returned bare and never match `ErrCacheFailed`.
+They never match `ErrCacheFailed`, and `WithTolerateCacheErrors` does not hide them.
 
+- `ErrNilCallback`: a callback argument is `nil`. See the three kinds of nil below.
 - `ErrNilValue`: a value you pass is `nil`, or a callback returned no value. This includes a loader or writer that returns `(nil, nil)`.
-- `ErrNilDeleter`: a deleter or keys deleter is `nil`.
 - `ErrNotUniqueKeyed`: a value-derived method needs a key, but the type has no usable `CacheUniqueKey()`. `Put` is the exception. After a successful write, it reports this as a cache failure.
 - `ErrNotAliasGroup`: an alias method ran on a cache built with `Register`.
 - `ErrEmptyKeyPrefix`: the key prefix is empty.
 - `ErrWildcardKeyPrefix`: the key prefix contains `*`.
-- `ErrPrefixEvictNotSupported`: a direct `EvictByKeyPrefix` call ran on a store without prefix deletion.
+- `ErrPrefixEvictNotSupported`: a direct `EvictByKeyPrefix` call ran on a store that cannot delete by prefix. Redis refusing `SCAN` also gives this error. See [Prefix eviction errors](#prefix-eviction-errors).
+
+### Three kinds of nil
+
+| What is nil | Result |
+|---|---|
+| A value (`*T`), or a callback that returns no value | `ErrNilValue` |
+| A callback (a function argument) | `ErrNilCallback` |
+| The receiver (`*Cache` or `*Manager`) | The library does not check it. The call is a programming error and normally panics. |
+
+`ErrNilCallback` covers every callback argument.
+
+| Argument | Methods |
+|---|---|
+| `loader` | `GetByKey`, `GetByAlias` |
+| `loadMissing` | `GetManyByKey` |
+| `writer` | `PutByKey`, `Put`, `PutAliased` |
+| `deleter` | `DeleteByKey`, `Delete`, `DeleteByAlias`, `DeleteByKeyPrefix` |
+| `keysDeleter` | `DeleteManyByKey` |
+
+The error wraps `ErrNilCallback`. Its text names the argument and the method.
+For example: `smartcache: nil callback: loader passed to GetByKey`.
+
+The library returns it before any database or cache work.
+It never matches `ErrCacheFailed`.
+`WithTolerateCacheErrors` does not change it.
+The check comes first, before every other argument error.
+It also runs before the `GetManyByKey` empty-keys shortcut.
+
+## Prefix eviction errors
+
+Redis prefix eviction scans keys with `SCAN`.
+`redisstore` classifies a failed `SCAN`.
+These two failures mean the connection cannot scan at all:
+
+- Redis refuses the command with `NOPERM`. The ACL user lacks the `SCAN` command.
+- The reply is `unknown command 'scan'`. A proxy does not forward `SCAN`.
+
+Both match `ErrPrefixEvictNotSupported`.
+The original Redis error stays reachable with `errors.Is`.
+Any other `SCAN` error stays a plain cache failure. Examples are a timeout, a node that is down, or a canceled context.
+This rule also holds for a `KeyScanner` that your own code wrote.
+
+| Method | `SCAN` refused or unknown | Other `SCAN` error |
+|---|---|---|
+| `EvictByKeyPrefix` | `ErrPrefixEvictNotSupported`. Not `ErrCacheFailed`. | `ErrCacheFailed` |
+| `DeleteByKeyPrefix` | `DeletedNotEvicted`. Matches `ErrPrefixEvictNotSupported` and `ErrCacheFailed`. | `DeletedNotEvicted`. Matches `ErrCacheFailed`. |
+
+`DeleteByKeyPrefix` runs your deleter first.
+So the database row is already deleted.
+The cached entries stay until their TTL ends.
+With `WithTolerateCacheErrors`, the `DeleteByKeyPrefix` error becomes `nil`. The outcome stays `DeletedNotEvicted`.
+The `EvictByKeyPrefix` unsupported error is not tolerated.
+
+Use `errors.Is(err, smartcache.ErrPrefixEvictNotSupported)` to tell two cases apart.
+A match means fix the Redis ACL or the proxy.
+No match means the failure may be transient.
+
+A mid-scan failure on a plain cache keeps the keys already deleted from earlier pages.
+The call returns the count so far with the error.
+An alias group aborts before it evicts any record, and the count is 0.
+[deleting.md](deleting.md) has the full rules.
 
 ## Writing callbacks
 

@@ -27,7 +27,7 @@ func evictByPrimaryPrefix(
 ) (int64, error) {
 	pks := make(map[string]struct{})
 	collect := func(m keyspace.Match, primaryOf func(string, string, bool) (string, bool)) error {
-		return sc.ScanKeys(ctx, matchPattern(m), func(keys []string) error {
+		return classifyScanError(sc.ScanKeys(ctx, matchPattern(m), func(keys []string) error {
 			for _, key := range keys {
 				pk, found := primaryOf(ns, key, sharded)
 				if found && strings.HasPrefix(pk, pkPrefix) {
@@ -35,7 +35,7 @@ func evictByPrimaryPrefix(
 				}
 			}
 			return nil
-		})
+		}))
 	}
 	if err := collect(keyspace.ValueMatch(ns, pkPrefix, sharded), keyspace.PrimaryFromValueKey); err != nil {
 		return 0, err

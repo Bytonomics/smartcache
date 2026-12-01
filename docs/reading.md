@@ -137,6 +137,8 @@ Your loader returns one of three results.
 
 A loader that returns `(nil, nil)` breaks the contract. The call returns `smartcache.ErrNilValue` and caches nothing. Signal a missing row with `ErrNotFound`, never with nil.
 
+A nil loader is a different mistake. The call returns an error that wraps `smartcache.ErrNilCallback` before any work. The cache is not read.
+
 The loader may wrap `ErrNotFound`. smartcache matches it with `errors.Is`. The caller gets your wrapped error back unchanged.
 
 Do not return an error that wraps `smartcache.ErrCacheFailed` from a loader. smartcache returns your error unchanged, so the caller would misread it as a cache failure.
@@ -166,6 +168,7 @@ Check the error before you use the outcome. When the loader fails, the outcome i
 | Loader returns `ErrNotFound` | nil | `Loaded` | the loader's error, unchanged |
 | Loader returns any other error | nil | `Loaded` (no meaning) | the loader's error, unchanged |
 | Loader returns `(nil, nil)` | nil | `Loaded` (no meaning) | `ErrNilValue` |
+| Loader is nil | nil | `Loaded` (no meaning) | wraps `ErrNilCallback` |
 
 A cache failure never stops the loader. A failed cache read or an undecodable cached entry counts as a miss, and the loader runs.
 
@@ -284,6 +287,8 @@ func readManyUsers(ctx context.Context, users *smartcache.Cache[User], ids []str
 
 If every key is cached, `loadMissing` does not run. An empty `keys` slice returns an empty map and a nil error.
 
+A nil `loadMissing` is checked first, even when `keys` is empty. The call returns a nil map and an error that wraps `smartcache.ErrNilCallback`.
+
 ### Absent keys
 
 `GetManyByKey` never returns `ErrNotFound`. A key that does not exist is simply missing from the result map. Your `loadMissing` signals "does not exist" by leaving the key out of the map it returns.
@@ -298,6 +303,7 @@ A nil map from `loadMissing` also means that no requested key exists.
 | Cache read, decode, or write fails | the found values | matches `ErrCacheFailed` |
 | `loadMissing` returns an error | nil | the loader's error, wrapped with `%w` |
 | `loadMissing` returns a nil entry for a key | nil | wraps `ErrNilValue` |
+| `loadMissing` is nil | nil | wraps `ErrNilCallback` |
 
 The loader's error comes back wrapped, so `errors.Is` and `errors.As` still match your own error. It never matches `ErrCacheFailed`, even if the cache failed too.
 
@@ -338,7 +344,7 @@ func readByEmail(ctx context.Context, accounts *smartcache.Cache[User], email st
 
 `GetByAlias` follows the same contract as `GetByKey`, with these differences.
 
-1. It returns `ErrNotAliasGroup` when the cache came from `Register` and not from `RegisterAliasGroup`.
+1. It returns `ErrNotAliasGroup` when the cache came from `Register` and not from `RegisterAliasGroup`. A nil loader returns `ErrNilCallback` before that check.
 2. After a load, it reads the value's `CacheUniqueKey()` and registers the alias for that key.
 3. If the loaded type has no unique key, the value is returned with `LoadedNotCached`. The error matches both `ErrCacheFailed` and `ErrNotUniqueKeyed`.
 4. It does not write a not-found marker. A missing row runs the loader again on the next call.

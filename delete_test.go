@@ -52,6 +52,14 @@ func deleteAssertErr(t *testing.T, got, want error) {
 		}
 		return
 	}
+	if errors.Is(want, smartcache.ErrNilCallback) {
+		// A nil callback error wraps the argument and method names, so it is matched with errors.Is. The exact text is
+		// checked in nil_callback_test.go.
+		if !errors.Is(got, smartcache.ErrNilCallback) || errors.Is(got, smartcache.ErrCacheFailed) {
+			t.Errorf("error = %v, want ErrNilCallback and not ErrCacheFailed", got)
+		}
+		return
+	}
 	if want == nil {
 		if got != nil {
 			t.Errorf("error = %v, want nil", got)
@@ -210,7 +218,7 @@ func TestDeleteByKey_PlainCache(t *testing.T) {
 	}{
 		{name: "deleter error keeps the entry", store: memstore.New(), deleterErr: errBoom, wantOutcome: smartcache.Deleted, wantErr: errBoom, wantRuns: 1},
 		{name: "success evicts the entry", store: memstore.New(), wantOutcome: smartcache.Deleted, wantRuns: 1, wantEvicted: true},
-		{name: "nil deleter is rejected and evicts nothing", store: memstore.New(), nilDeleter: true, wantOutcome: smartcache.Deleted, wantErr: smartcache.ErrNilDeleter},
+		{name: "nil deleter is rejected and evicts nothing", store: memstore.New(), nilDeleter: true, wantOutcome: smartcache.Deleted, wantErr: smartcache.ErrNilCallback},
 		{name: "eviction failure reports DeletedNotEvicted with ErrCacheFailed", store: failDeleteStore{CacheStore: memstore.New()}, wantOutcome: smartcache.DeletedNotEvicted, wantRuns: 1, wantErr: smartcache.ErrCacheFailed},
 	}
 	for i := range tests {
@@ -303,7 +311,7 @@ func TestDelete_AliasGroup(t *testing.T) {
 		{name: "deleter error keeps the record", val: &aliasUser{ID: "app-1::u1"}, deleterErr: errBoom, wantErr: errBoom, wantRuns: 1},
 		{name: "nil value runs no deleter", val: nil, wantErr: smartcache.ErrNilValue},
 		{name: "empty unique key runs no deleter", val: &aliasUser{ID: ""}, wantErr: smartcache.ErrNotUniqueKeyed},
-		{name: "nil deleter is rejected", val: &aliasUser{ID: "app-1::u1"}, nilDeleter: true, wantErr: smartcache.ErrNilDeleter},
+		{name: "nil deleter is rejected", val: &aliasUser{ID: "app-1::u1"}, nilDeleter: true, wantErr: smartcache.ErrNilCallback},
 	}
 	for i := range tests {
 		tc := &tests[i]
@@ -403,7 +411,7 @@ func TestDeleteManyByKey(t *testing.T) {
 			seed:        []string{"app-1::a"},
 			nilDeleter:  true,
 			wantOutcome: smartcache.Deleted,
-			wantErr:     smartcache.ErrNilDeleter,
+			wantErr:     smartcache.ErrNilCallback,
 			kept:        []string{"app-1::a"},
 		},
 		{
@@ -570,7 +578,7 @@ func TestDeleteByKeyPrefix_PlainCache_RejectsBeforeDeleting(t *testing.T) {
 	}{
 		{name: "empty prefix", store: memstore.New(), prefix: "", wantErr: smartcache.ErrEmptyKeyPrefix},
 		{name: "wildcard prefix", store: memstore.New(), prefix: "app-1::*", wantErr: smartcache.ErrWildcardKeyPrefix},
-		{name: "nil deleter", store: memstore.New(), prefix: "app-1::", nilDeleter: true, wantErr: smartcache.ErrNilDeleter},
+		{name: "nil deleter", store: memstore.New(), prefix: "app-1::", nilDeleter: true, wantErr: smartcache.ErrNilCallback},
 	}
 	for i := range tests {
 		tc := &tests[i]
@@ -608,7 +616,7 @@ func TestDeleteByKeyPrefix_AliasGroup_RejectsBeforeDeleting(t *testing.T) {
 	}{
 		{name: "empty prefix", prefix: "", wantErr: smartcache.ErrEmptyKeyPrefix},
 		{name: "wildcard prefix", prefix: "app-1::*", wantErr: smartcache.ErrWildcardKeyPrefix},
-		{name: "nil deleter", prefix: "app-1::", nilDeleter: true, wantErr: smartcache.ErrNilDeleter},
+		{name: "nil deleter", prefix: "app-1::", nilDeleter: true, wantErr: smartcache.ErrNilCallback},
 	}
 	for i := range tests {
 		tc := &tests[i]
@@ -669,9 +677,9 @@ func TestDeleteByKeyPrefix_AliasGroup_UnsupportedAliasOps_StillDeletes(t *testin
 	delAssertAliasHit(t, c, "a1@x.com")
 }
 
-// TestDelete_NilDeleter_ReturnsErrNilDeleter verifies that every key-taking Delete method rejects a nil
-// deleter with ErrNilDeleter and evicts nothing.
-func TestDelete_NilDeleter_ReturnsErrNilDeleter(t *testing.T) {
+// TestDelete_NilDeleter_ReturnsErrNilCallback verifies that every key-taking Delete method rejects a nil
+// deleter with ErrNilCallback and evicts nothing.
+func TestDelete_NilDeleter_ReturnsErrNilCallback(t *testing.T) {
 	tests := []struct {
 		name string
 		run  func(ctx context.Context, c *smartcache.Cache[sample]) (smartcache.Outcome, error)
@@ -698,7 +706,7 @@ func TestDelete_NilDeleter_ReturnsErrNilDeleter(t *testing.T) {
 			if outcome != smartcache.Deleted {
 				t.Errorf("outcome = %v, want Deleted", outcome)
 			}
-			deleteAssertErr(t, err, smartcache.ErrNilDeleter)
+			deleteAssertErr(t, err, smartcache.ErrNilCallback)
 			delAssertHit(t, c, "app-1::a")
 		})
 	}
@@ -739,7 +747,7 @@ func TestDeleteByAlias_AliasGroup(t *testing.T) {
 	}{
 		{name: "evicts the record and every alias", wantRuns: 1, wantGone: true},
 		{name: "deleter error keeps the group", deleterErr: errBoom, wantErr: errBoom, wantRuns: 1},
-		{name: "nil deleter is rejected and evicts nothing", nilDeleter: true, wantErr: smartcache.ErrNilDeleter},
+		{name: "nil deleter is rejected and evicts nothing", nilDeleter: true, wantErr: smartcache.ErrNilCallback},
 	}
 	for i := range tests {
 		tc := &tests[i]
@@ -780,14 +788,16 @@ func TestDeleteByAlias_AliasGroup(t *testing.T) {
 }
 
 // TestDeleteByAlias_PlainCache_RejectsBeforeDeleting verifies that a cache without alias groups returns
-// ErrNotAliasGroup before the deleter runs, even when the deleter is nil.
+// ErrNotAliasGroup before the deleter runs. A nil deleter is reported first, as ErrNilCallback, because the nil
+// callback is checked before every other argument error.
 func TestDeleteByAlias_PlainCache_RejectsBeforeDeleting(t *testing.T) {
 	tests := []struct {
 		name       string
 		nilDeleter bool
+		wantErr    error
 	}{
-		{name: "with a deleter"},
-		{name: "with a nil deleter", nilDeleter: true},
+		{name: "with a deleter", wantErr: smartcache.ErrNotAliasGroup},
+		{name: "with a nil deleter", nilDeleter: true, wantErr: smartcache.ErrNilCallback},
 	}
 	for i := range tests {
 		tc := &tests[i]
@@ -805,7 +815,7 @@ func TestDeleteByAlias_PlainCache_RejectsBeforeDeleting(t *testing.T) {
 			if outcome != smartcache.Deleted {
 				t.Errorf("DeleteByAlias outcome = %v, want Deleted", outcome)
 			}
-			deleteAssertErr(t, err, smartcache.ErrNotAliasGroup)
+			deleteAssertErr(t, err, tc.wantErr)
 			if calls != 0 {
 				t.Errorf("deleter calls = %d, want 0", calls)
 			}

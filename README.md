@@ -23,7 +23,7 @@ A type-safe Go cache that reads and writes through your database, over Redis, me
 | [Examples](#examples) | Runnable programs in `examples/`. |
 | [License](#license) | MIT |
 
-1. One generic `Cache[T]` handles read-through, write-through and delete.
+1. One generic `Cache[T]` reads through the cache. It writes and deletes in your database first, then in the cache.
 2. Any store works. `redisstore` and `memstore` are included.
 3. Concurrent misses on one key share a single load.
 4. Every entry has a TTL, with jitter, so entries written together do not expire together.

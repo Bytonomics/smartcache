@@ -3,7 +3,7 @@
 
 SHELL := /bin/bash
 
-.PHONY: help build build-check test test-run unit-test-coverage vet fmt fmt-check lint deps check clean pre-commit
+.PHONY: help build build-check test test-run test-output-dir unit-test-coverage vet fmt fmt-check lint deps check clean pre-commit
 
 .DEFAULT_GOAL := help
 
@@ -24,6 +24,8 @@ help: ## Show this help message
 	@echo "  make test-run RUN=TestMyFunction # Single test by name"
 	@echo "  make test-run PKG=./memstore/... # Tests in a specific package"
 	@echo "  make test-run TIMEOUT=5m         # Custom timeout"
+	@echo "  make test-run RUN='TestA|TestB'  # Several tests (RUN is passed to go test -run as one argument)"
+	@echo "  make test-run OUTPUT_DIR=/path   # Write test and coverage output files to /path (default: test-outputs)"
 
 # ============================================
 # FLEXIBLE TEST RUNNER
@@ -33,9 +35,15 @@ RUN ?=
 PKG ?= ./...
 TIMEOUT ?= 5m
 
+# Directory for every file a test target writes (test log, coverage profile, coverage report).
+OUTPUT_DIR ?= test-outputs
+
 GO_TEST_FLAGS := -v -race -count=4
 
-test-run: ## Flexible test runner (use RUN=TestName PKG=./path TIMEOUT=5m)
+test-output-dir: ## Create OUTPUT_DIR (default test-outputs) for test logs and coverage files
+	@mkdir -p $(OUTPUT_DIR)
+
+test-run: test-output-dir ## Flexible test runner (use RUN=TestName PKG=./path TIMEOUT=5m OUTPUT_DIR=./dir)
 	@echo "═══════════════════════════════════════════════════════"
 	@echo "Test Run: $$(date)"
 	@echo "═══════════════════════════════════════════════════════"
@@ -46,14 +54,14 @@ test-run: ## Flexible test runner (use RUN=TestName PKG=./path TIMEOUT=5m)
 	@echo "═══════════════════════════════════════════════════════"
 	@echo ""
 	@go test $(GO_TEST_FLAGS) \
-		$(if $(RUN),-run=$(RUN),) \
+		$(if $(RUN),-run='$(RUN)',) \
 		-timeout $(TIMEOUT) \
-		$(PKG) 2>&1 | tee /tmp/smartcache_test_output.log; \
+		$(PKG) 2>&1 | tee $(OUTPUT_DIR)/smartcache_test_output.log; \
 		EXIT_CODE=$${PIPESTATUS[0]}; \
 		echo ""; \
 		echo "═══════════════════════════════════════════════════════"; \
 		echo "Exit code: $$EXIT_CODE"; \
-		echo "Output saved to: /tmp/smartcache_test_output.log"; \
+		echo "Output saved to: $(OUTPUT_DIR)/smartcache_test_output.log"; \
 		echo "═══════════════════════════════════════════════════════"; \
 		exit $$EXIT_CODE
 
@@ -118,13 +126,13 @@ test: ## Run all tests (parallel with race detection)
 	@echo "Running tests (race detection enabled)..."
 	go test -race -count=4 ./...
 
-unit-test-coverage: ## Run unit tests with coverage and threshold enforcement (-race, for pre-commit)
+unit-test-coverage: test-output-dir ## Run unit tests with coverage and threshold enforcement (-race, for pre-commit)
 	@echo "Running unit tests with coverage (race detection enabled)..."
-	go test -race -count=4 -cover -coverprofile=/tmp/smartcache-coverage.out ./...
-	go tool cover -html=/tmp/smartcache-coverage.out -o /tmp/smartcache-coverage.html
-	@echo "Coverage report: /tmp/smartcache-coverage.html"
+	go test -race -count=4 -cover -coverprofile=$(OUTPUT_DIR)/smartcache-coverage.out ./...
+	go tool cover -html=$(OUTPUT_DIR)/smartcache-coverage.out -o $(OUTPUT_DIR)/smartcache-coverage.html
+	@echo "Coverage report: $(OUTPUT_DIR)/smartcache-coverage.html"
 	@echo "Checking coverage threshold..."
-	@COVERAGE=$$(go tool cover -func=/tmp/smartcache-coverage.out | grep total | awk '{print $$3}' | sed 's/%//'); \
+	@COVERAGE=$$(go tool cover -func=$(OUTPUT_DIR)/smartcache-coverage.out | grep total | awk '{print $$3}' | sed 's/%//'); \
 	THRESHOLD=85.0; \
 	echo "Current coverage: $${COVERAGE}%"; \
 	echo "Target coverage: $${THRESHOLD}%"; \
@@ -142,4 +150,4 @@ pre-commit: fmt-check vet lint build-check unit-test-coverage ## Quick check bef
 clean: ## Clean build artifacts and test cache
 	@echo "Cleaning..."
 	go clean -testcache
-	rm -f /tmp/smartcache-coverage.out /tmp/smartcache-coverage.html
+	rm -f $(OUTPUT_DIR)/smartcache-coverage.out $(OUTPUT_DIR)/smartcache-coverage.html $(OUTPUT_DIR)/smartcache_test_output.log

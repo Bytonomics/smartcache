@@ -127,7 +127,7 @@ func (s *store) GetMany(ctx context.Context, keys []string) (map[string][]byte, 
 func (s *store) DeleteByPrefix(ctx context.Context, keyPrefix string) (int64, error) {
 	var deleted int64
 	var errs []error
-	scanErr := s.scanner.ScanKeys(ctx, globLiteral(keyPrefix)+"*", func(keys []string) error {
+	scanErr := classifyScanError(s.scanner.ScanKeys(ctx, globLiteral(keyPrefix)+"*", func(keys []string) error {
 		for _, k := range keys {
 			n, err := s.conn.Del(ctx, k).Result()
 			if err != nil {
@@ -137,7 +137,7 @@ func (s *store) DeleteByPrefix(ctx context.Context, keyPrefix string) (int64, er
 			deleted += n
 		}
 		return nil
-	})
+	}))
 	if scanErr != nil {
 		errs = append(errs, scanErr)
 	}

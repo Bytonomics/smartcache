@@ -101,8 +101,9 @@ type Writer[T any] func(ctx context.Context) (*T, error)
 
 // Options is the resolved configuration for a Cache[T], produced by Register.
 type Options struct {
-	// Prefix namespaces keys: the stored key is bc:<Prefix>:<key> for a normal
-	// cache and bc:{<Prefix>}:<key> for an alias-group cache (built in keyspace.go).
+	// Prefix namespaces keys. A plain cache stores bc::<Prefix>::<key>. An alias-group cache stores
+	// bc::{<Prefix>}::<pk> when its records are colocated and bc::{<Prefix>::<pk>} when they are sharded
+	// (all built in internal/keyspace/keyspace.go).
 	Prefix string
 	// TTL is the positive backstop expiry applied to cached values. Required unless
 	// AllowInfinite is true.
@@ -137,7 +138,7 @@ type Cache[T any] struct {
 	isAliasGroup   bool          // true for caches created via RegisterAliasGroup
 }
 
-// fullKey builds a NON-alias cache value key: bc:<ns>:<key>. Alias-group caches never call this
+// fullKey builds a NON-alias cache value key: bc::<ns>::<key>. Alias-group caches never call this
 // (their keys are owned by the AliasOps strategy handle); they route reads/writes via getValue/
 // setValue/deleteValue instead.
 func (c *Cache[T]) fullKey(key string) string {
@@ -164,7 +165,8 @@ func (c *Cache[T]) negativeTTL() time.Duration {
 // modes. A cache failure never stops the loader. A loader result (value, ErrNotFound, or any other loader error)
 // is returned unchanged and never matches ErrCacheFailed. A cache failure on a successful load returns the value
 // with an ErrCacheFailed error (nil when TolerateCacheErrors is set). A loader that returns (nil, nil) gets
-// ErrNilValue, and nothing is cached.
+// ErrNilValue, and nothing is cached. A nil loader returns an error matching ErrNilCallback before any work, and
+// never matches ErrCacheFailed.
 //
 // Sharing note: when singleflight is enabled (the default), a Loaded or
 // LoadedNotCached result may be the exact same *T handed to every concurrent
@@ -173,6 +175,9 @@ func (c *Cache[T]) negativeTTL() time.Duration {
 // before mutating. A Hit result is always freshly unmarshaled per call and
 // is never shared with another caller.
 func (c *Cache[T]) GetByKey(ctx context.Context, key string, loader Loader[T]) (*T, Outcome, error) {
+	if loader == nil {
+		return nil, Loaded, c.resolve(nilCallbackError("GetByKey", "loader"), nil)
+	}
 	// A read or decode failure is a cache failure. The loader still runs, and the failure is reported at the end.
 	raw, found, readErr := c.readRaw(ctx, key)
 	localErr := readErr
@@ -272,18 +277,22 @@ func (c *Cache[T]) GetByKey(ctx context.Context, key string, loader Loader[T]) (
 	return out.val, LoadedNotCached, c.resolve(nil, cacheErr)
 }
 
-// PutByKey performs a write-through: it calls writer to persist the value to your
-// source of truth, then caches exactly the value writer returned. See Outcome
+// PutByKey writes to your database first and then to the cache: it calls writer to persist the
+// value to your source of truth, then caches exactly the value writer returned. See Outcome
 // for the result modes.
 //
 // The writer always runs. If it fails, its error is returned unchanged and the cache is untouched. A nil value
 // returns ErrNilValue. If the cache write fails after the writer succeeded, the value is returned with Outcome
-// WrittenNotCached and an ErrCacheFailed error (nil when TolerateCacheErrors is set).
+// WrittenNotCached and an ErrCacheFailed error (nil when TolerateCacheErrors is set). A nil writer returns an error
+// matching ErrNilCallback before any work, and never matches ErrCacheFailed.
 //
 // writer is never deduplicated the way GetByKey's loader is: two concurrent PutByKey
 // calls for the same key are two distinct writes, and singleflight would
 // silently drop one of them.
 func (c *Cache[T]) PutByKey(ctx context.Context, key string, writer Writer[T]) (*T, Outcome, error) {
+	if writer == nil {
+		return nil, Written, c.resolve(nilCallbackError("PutByKey", "writer"), nil)
+	}
 	val, dbErr := c.runWriter(ctx, writer)
 	if dbErr != nil {
 		return nil, Written, c.resolve(dbErr, nil)
@@ -397,11 +406,16 @@ func validateKeyPrefix(keyPrefix string) error {
 // map together with an ErrCacheFailed error (nil when TolerateCacheErrors is set). A loader error is returned
 // unchanged and never matches ErrCacheFailed. A nil entry in the map loadMissing returns is a contract violation:
 // GetManyByKey returns ErrNilValue and a nil map, and caches nothing. Unlike GetByKey, GetManyByKey is never deduplicated via singleflight.
+// A nil loadMissing returns a nil map and an error matching ErrNilCallback before any work, even when keys is empty,
+// and never matches ErrCacheFailed.
 func (c *Cache[T]) GetManyByKey(
 	ctx context.Context,
 	keys []string,
 	loadMissing func(ctx context.Context, missing []string) (map[string]*T, error),
 ) (map[string]*T, error) {
+	if loadMissing == nil {
+		return nil, c.resolve(nilCallbackError("GetManyByKey", "loadMissing"), nil)
+	}
 	if len(keys) == 0 {
 		return map[string]*T{}, nil
 	}
@@ -533,11 +547,15 @@ func (c *Cache[T]) uniqueKeyOf(val *T) (string, error) {
 	return key, nil
 }
 
-// Put is the value-derived write-through: it runs writer, derives the key from the returned
+// Put is the value-derived form of PutByKey (database first, then cache): it runs writer, derives the key from the returned
 // value's CacheUniqueKey(), then caches it. If the writer committed but the key is underivable
 // (T is not UniqueKeyed, or CacheUniqueKey() is empty), it returns the value with WrittenNotCached
-// and an ErrCacheFailed error that also matches ErrNotUniqueKeyed.
+// and an ErrCacheFailed error that also matches ErrNotUniqueKeyed. A nil writer returns an error matching
+// ErrNilCallback before any work, and never matches ErrCacheFailed.
 func (c *Cache[T]) Put(ctx context.Context, writer Writer[T]) (*T, Outcome, error) {
+	if writer == nil {
+		return nil, Written, c.resolve(nilCallbackError("Put", "writer"), nil)
+	}
 	val, dbErr := c.runWriter(ctx, writer)
 	if dbErr != nil {
 		return nil, Written, c.resolve(dbErr, nil)

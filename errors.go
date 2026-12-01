@@ -86,7 +86,12 @@ var (
 	// returned unchanged. With TolerateCacheErrors set, the call returns nil for a cache failure.
 	ErrCacheFailed = errors.New("smartcache: cache layer failed")
 
-	// ErrNilDeleter is returned by the Delete methods when the deleter (or keys deleter) is nil. A nil
-	// deleter is a programming error; it is rejected instead of evicting without deleting anything.
-	ErrNilDeleter = errors.New("smartcache: deleter must not be nil")
+	// ErrNilCallback is returned when a caller-supplied callback argument is nil. It covers loader (GetByKey,
+	// GetByAlias), loadMissing (GetManyByKey), writer (PutByKey, Put, PutAliased), deleter (DeleteByKey,
+	// Delete, DeleteByAlias, DeleteByKeyPrefix), and keysDeleter (DeleteManyByKey). The returned error wraps
+	// this sentinel as fmt.Errorf("%w: %s passed to %s", ErrNilCallback, argument, method), for example
+	// "smartcache: nil callback: loader passed to GetByKey". It is an argument error: it is returned before any
+	// database or cache work, it never matches ErrCacheFailed, and it is returned the same way whether or not
+	// TolerateCacheErrors is set.
+	ErrNilCallback = errors.New("smartcache: nil callback")
 )

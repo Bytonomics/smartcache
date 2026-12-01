@@ -79,13 +79,15 @@ All are package-level `error` values in `smartcache`, except the last row.
 | `ErrAliasingNotSupported` | `RegisterAliasGroup` (panic value) | Manager store does not implement `AliasCacheStore` | No |
 | `ErrNotUniqueKeyed` | `Put`, `Set`, `Evict`, `Delete`, `GetByAlias` | `T` has no usable `CacheUniqueKey()`, or it returns an empty string | Only from `Put` and `GetByAlias` |
 | `ErrEmptyKeyPrefix` | `EvictByKeyPrefix`, `DeleteByKeyPrefix` | Key prefix is empty | No |
-| `ErrPrefixEvictNotSupported` | `EvictByKeyPrefix`, `DeleteByKeyPrefix` | Store cannot delete by prefix | Only from `DeleteByKeyPrefix` |
+| `ErrPrefixEvictNotSupported` | `EvictByKeyPrefix`, `DeleteByKeyPrefix` | Store cannot delete by prefix, or Redis refuses `SCAN` (`NOPERM`, or unknown command `scan`) | Only from `DeleteByKeyPrefix` |
 | `ErrWildcardKeyPrefix` | `EvictByKeyPrefix`, `DeleteByKeyPrefix` | Key prefix contains `*` | No |
 | `ErrCacheFailed` | Every method that touches the cache | Cache layer failed. Your callback succeeded and the value is valid | Yes (it is the marker) |
-| `ErrNilDeleter` | `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByAlias`, `DeleteByKeyPrefix` | Deleter or keys deleter is nil | No |
+| `ErrNilCallback` | `GetByKey`, `GetManyByKey`, `GetByAlias`, `PutByKey`, `Put`, `PutAliased`, `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByAlias`, `DeleteByKeyPrefix` | A callback argument is nil. The error names the argument and the method. Checked first, before any work | No |
 | `redisstore.ErrKeyScannerRequired` | `redisstore.New` (panic value) | Connection is nil or does not implement `KeyScanner` | No |
 
 Errors returned by your own loader, writer, or deleter come back unchanged and never match `ErrCacheFailed`.
+
+`ErrNilValue` is for a nil `*T` or a callback that returns no value. `ErrNilCallback` is for a nil function argument. A nil `*Cache` or `*Manager` receiver is not checked. [Error handling](error-handling.md) explains the three kinds of nil.
 
 ## Related
 

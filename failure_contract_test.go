@@ -556,7 +556,7 @@ func TestPut_CacheFailureContract(t *testing.T) {
 	}
 }
 
-// TestPutAliased_CacheFailureContract verifies the alias-group write-through contract.
+// TestPutAliased_CacheFailureContract verifies the alias-group database-first write contract.
 func TestPutAliased_CacheFailureContract(t *testing.T) {
 	cause := errors.New("forced alias cache failure")
 	cbErr := errors.New("forced writer failure")
@@ -827,12 +827,12 @@ func TestDelete_CacheFailureContract(t *testing.T) {
 				return 0, o, err
 			},
 			wantOut: smartcache.Deleted, wantRuns: 1, wantErr: errContract{nilErr: true}},
-		{name: "DeleteByKey nil deleter is ErrNilDeleter", store: memstore.New(), cb: cbSpec{nilCb: true},
+		{name: "DeleteByKey nil deleter is ErrNilCallback", store: memstore.New(), cb: cbSpec{nilCb: true},
 			run: func(ctx context.Context, c *smartcache.Cache[aliasUser], cb cbSpec) (int64, smartcache.Outcome, error) {
 				o, err := c.DeleteByKey(ctx, "app-1::u1", cb.deleter())
 				return 0, o, err
 			},
-			wantOut: smartcache.Deleted, wantErr: errContract{is: []error{smartcache.ErrNilDeleter}, not: []error{smartcache.ErrCacheFailed}}},
+			wantOut: smartcache.Deleted, wantErr: errContract{is: []error{smartcache.ErrNilCallback}, text: "smartcache: nil callback: deleter passed to DeleteByKey", not: []error{smartcache.ErrCacheFailed}}},
 		{name: "Delete eviction failure", store: faultStore{CacheStore: memstore.New(), delErr: cause}, cb: cbSpec{},
 			run: func(ctx context.Context, c *smartcache.Cache[aliasUser], cb cbSpec) (int64, smartcache.Outcome, error) {
 				o, err := c.Delete(ctx, &aliasUser{ID: "app-1::u1"}, cb.deleter())
@@ -869,12 +869,12 @@ func TestDelete_CacheFailureContract(t *testing.T) {
 				return 0, o, err
 			},
 			wantOut: smartcache.Deleted, wantRuns: 1, wantErr: errContract{is: []error{cbErr}, not: []error{smartcache.ErrCacheFailed}}},
-		{name: "DeleteManyByKey nil keys deleter is ErrNilDeleter", store: memstore.New(), cb: cbSpec{nilCb: true},
+		{name: "DeleteManyByKey nil keys deleter is ErrNilCallback", store: memstore.New(), cb: cbSpec{nilCb: true},
 			run: func(ctx context.Context, c *smartcache.Cache[aliasUser], cb cbSpec) (int64, smartcache.Outcome, error) {
 				o, err := c.DeleteManyByKey(ctx, cb.keysDeleter())
 				return 0, o, err
 			},
-			wantOut: smartcache.Deleted, wantErr: errContract{is: []error{smartcache.ErrNilDeleter}, not: []error{smartcache.ErrCacheFailed}}},
+			wantOut: smartcache.Deleted, wantErr: errContract{is: []error{smartcache.ErrNilCallback}, text: "smartcache: nil callback: keysDeleter passed to DeleteManyByKey", not: []error{smartcache.ErrCacheFailed}}},
 		{name: "DeleteByAlias eviction failure", aliasStore: faultAliasStore{AliasCacheStore: delMemAliasStore(t), evictErr: cause}, cb: cbSpec{},
 			run: func(ctx context.Context, c *smartcache.Cache[aliasUser], cb cbSpec) (int64, smartcache.Outcome, error) {
 				o, err := c.DeleteByAlias(ctx, delEmail("a1@x.com"), cb.deleter())
