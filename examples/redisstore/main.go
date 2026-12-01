@@ -205,7 +205,7 @@ func main() {
 		return failure
 	})
 	fmt.Printf("Returned error is the deleter's own error: %v\n", errors.Is(err, failure))
-	fmt.Println("The outcome is meaningful only when the error is nil, so none is printed here.")
+	fmt.Println("The deleter failed, so the outcome is a placeholder and none is printed here.")
 	user, outcome, err = readUser(ctx, users, db, "u_5")
 	must(err)
 	fmt.Printf("Next Get: outcome=%s  (the entry is still a Hit; nothing was evicted)\n\n", outcome)

@@ -3,6 +3,7 @@ package smartcache_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -19,6 +20,19 @@ func ptr[T any](v T) *T { return &v }
 
 // sample is the test value type.
 type sample struct{ N int }
+
+// sameError reports whether got is the very error want: not a wrapper around it, and not another error with the
+// same text. errorlint forbids == on error operands, so both are compared as any, after a comparability check that
+// stops == from panicking when an error has an uncomparable dynamic type.
+func sameError(got, want error) bool {
+	if got == nil || want == nil {
+		return got == nil && want == nil
+	}
+	if !reflect.TypeOf(got).Comparable() || !reflect.TypeOf(want).Comparable() {
+		return false
+	}
+	return any(got) == any(want)
+}
 
 // failSetStore wraps a CacheStore but forces Set to fail.
 type failSetStore struct{ smartcache.CacheStore }

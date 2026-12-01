@@ -26,10 +26,13 @@ var (
 	// Register panics with it instead of returning it.
 	ErrPointerType = errors.New("smartcache: T must not itself be a pointer type")
 
-	// ErrNilWrite is returned when a nil value reaches a write path. Put, PutByKey, and PutAliased return it
-	// when the writer returns (nil, nil). Set, SetAliased, Evict, and Delete return it when they are passed
-	// a nil value. The cache is never set to nil, so this is a contract violation, not a cacheable state.
-	ErrNilWrite = errors.New("smartcache: nil value (a writer returned no value, or a nil value was passed)")
+	// ErrNilValue is returned whenever a nil value would enter or leave the cache. Put, PutByKey, and PutAliased
+	// return it when the writer returns (nil, nil). Set, SetByKey, SetAliased, and Delete return it when they are
+	// passed a nil value. GetByKey and GetByAlias return it when the loader returns (nil, nil), and GetManyByKey
+	// returns it when loadMissing returns a nil entry for a key. A missing value is signalled with ErrNotFound (or
+	// by leaving a key out of the GetManyByKey map), never with nil. The cache never stores nil, so this is a
+	// contract violation by the caller's callback, not a cacheable state, and nothing is cached when it is returned.
+	ErrNilValue = errors.New("smartcache: nil value (a callback returned no value, or a nil value was passed)")
 
 	// ErrNilStore is returned by NewManager when the CacheStore is nil.
 	ErrNilStore = errors.New("smartcache: store must not be nil")

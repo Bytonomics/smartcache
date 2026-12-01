@@ -43,7 +43,9 @@ func (c *Cache[T]) GetByAlias(ctx context.Context, alias AliasRef, loader Loader
 			c.metrics.recordLoadError(ctx)
 			return nil, lerr
 		case val == nil:
-			return nil, ErrNotFound
+			// The loader returned (nil, nil): a contract violation, returned as ErrNilValue and never cached.
+			c.metrics.recordLoadError(ctx)
+			return nil, ErrNilValue
 		}
 		pkd, ok := any(val).(UniqueKeyed)
 		if !ok {
@@ -62,13 +64,7 @@ func (c *Cache[T]) GetByAlias(ctx context.Context, alias AliasRef, loader Loader
 		}
 		return &loadResult{val: val, populated: true}, nil
 	}
-	var res any
-	var lerr error
-	if c.group != nil {
-		res, lerr, _ = c.group.Do("alias:"+alias.Field+":"+alias.Value, doLoad) //nolint:not-an-error -- discards singleflight's shared bool
-	} else {
-		res, lerr = doLoad()
-	}
+	res, lerr := c.loadOnce(ctx, "alias:"+alias.Field+":"+alias.Value, doLoad)
 	// Each caller joins its own read or decode failure with the populate failure that singleflight shared.
 	var shared error
 	if sharedRes, ok := res.(*loadResult); ok && sharedRes != nil {
@@ -106,7 +102,7 @@ func (c *Cache[T]) PutAliased(ctx context.Context, primaryKey string, alias Alia
 		return nil, Written, c.resolve(dbErr, nil)
 	}
 	if val == nil {
-		return nil, Written, c.resolve(ErrNilWrite, nil)
+		return nil, Written, c.resolve(ErrNilValue, nil)
 	}
 	b, cacheErr := c.encodeRaw(val)
 	if cacheErr == nil {
@@ -128,7 +124,7 @@ func (c *Cache[T]) SetAliased(ctx context.Context, primaryKey string, alias Alia
 		return c.resolve(ErrNotAliasGroup, nil)
 	}
 	if val == nil {
-		return c.resolve(ErrNilWrite, nil)
+		return c.resolve(ErrNilValue, nil)
 	}
 	b, err := c.encodeRaw(val)
 	if err == nil {

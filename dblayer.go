@@ -16,6 +16,19 @@ func (c *Cache[T]) runLoader(ctx context.Context, loader Loader[T]) (*T, error) 
 	return val, err
 }
 
+// loadOnce runs load once per key across concurrent callers (singleflight), or directly when singleflight is
+// disabled. Every caller whose load was shared with another caller is counted in the load_shared metric.
+func (c *Cache[T]) loadOnce(ctx context.Context, key string, load func() (any, error)) (any, error) {
+	if c.group == nil {
+		return load()
+	}
+	res, err, shared := c.group.Do(key, load)
+	if shared {
+		c.metrics.recordLoadShared(ctx)
+	}
+	return res, err
+}
+
 // runWriter calls writer.
 func (c *Cache[T]) runWriter(ctx context.Context, writer Writer[T]) (*T, error) {
 	return writer(ctx)

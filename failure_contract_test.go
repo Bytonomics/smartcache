@@ -142,7 +142,7 @@ func (o faultAliasOps) EvictByAlias(ctx context.Context, ref smartcache.AliasRef
 // with errors.Is, no target in not may match, and text, when set, must appear in the message.
 type errContract struct {
 	nilErr bool
-	// same is the exact error the callback returned: errors.Is matches and the message is identical.
+	// same is the exact error the callback returned: the very same value, not a wrapper and not a copy.
 	same error
 	is   []error
 	not  []error
@@ -163,8 +163,8 @@ func checkErr(t *testing.T, err error, want *errContract) {
 		return
 	}
 	if want.same != nil {
-		// errorlint forbids comparing errors with ==, so identity is checked with errors.Is and the same message.
-		if !errors.Is(err, want.same) || err.Error() != want.same.Error() {
+		// Identity, not just a matching chain: a wrapper that keeps the text must fail.
+		if !sameError(err, want.same) {
 			t.Errorf("error %q is not the callback's error %q", err, want.same)
 		}
 		if errors.Is(err, smartcache.ErrCacheFailed) {
@@ -610,7 +610,7 @@ func TestPutAliased_CacheFailureContract(t *testing.T) {
 }
 
 // TestSet_CacheFailureContract verifies the callback-free writes. A cache failure returns ErrCacheFailed with
-// the cause, and a nil value returns ErrNilWrite without ErrCacheFailed.
+// the cause, and a nil value returns ErrNilValue without ErrCacheFailed.
 func TestSet_CacheFailureContract(t *testing.T) {
 	cause := errors.New("forced cache failure")
 	email := smartcache.AliasRef{Field: "email", Value: "a1@x.com"}
@@ -638,11 +638,11 @@ func TestSet_CacheFailureContract(t *testing.T) {
 				return c.Set(ctx, user)
 			},
 			wantErr: errContract{is: []error{smartcache.ErrCacheFailed, cause}}},
-		{name: "Set nil value is ErrNilWrite", store: memstore.New(),
+		{name: "Set nil value is ErrNilValue", store: memstore.New(),
 			run: func(ctx context.Context, c *smartcache.Cache[aliasUser]) error {
 				return c.Set(ctx, nil)
 			},
-			wantErr: errContract{is: []error{smartcache.ErrNilWrite}, not: []error{smartcache.ErrCacheFailed}}},
+			wantErr: errContract{is: []error{smartcache.ErrNilValue}, not: []error{smartcache.ErrCacheFailed}}},
 		{name: "SetAliased write failure", aliasStore: faultAliasStore{AliasCacheStore: delMemAliasStore(t), putErr: cause},
 			run: func(ctx context.Context, c *smartcache.Cache[aliasUser]) error {
 				return c.SetAliased(ctx, "app-1::u1", email, user)
@@ -653,11 +653,11 @@ func TestSet_CacheFailureContract(t *testing.T) {
 				return c.SetAliased(ctx, "app-1::u1", email, user)
 			},
 			wantErr: errContract{is: []error{smartcache.ErrCacheFailed, cause}}},
-		{name: "SetAliased nil value is ErrNilWrite", aliasStore: delMemAliasStore(t),
+		{name: "SetAliased nil value is ErrNilValue", aliasStore: delMemAliasStore(t),
 			run: func(ctx context.Context, c *smartcache.Cache[aliasUser]) error {
 				return c.SetAliased(ctx, "app-1::u1", email, nil)
 			},
-			wantErr: errContract{is: []error{smartcache.ErrNilWrite}, not: []error{smartcache.ErrCacheFailed}}},
+			wantErr: errContract{is: []error{smartcache.ErrNilValue}, not: []error{smartcache.ErrCacheFailed}}},
 		{name: "SetByKey success", store: memstore.New(),
 			run: func(ctx context.Context, c *smartcache.Cache[aliasUser]) error {
 				return c.SetByKey(ctx, "app-1::u1", user)
@@ -708,11 +708,11 @@ func TestEvict_CacheFailureContract(t *testing.T) {
 				return 0, c.Evict(ctx, user)
 			},
 			wantErr: errContract{is: []error{smartcache.ErrCacheFailed, cause}}},
-		{name: "Evict nil value is ErrNilWrite", store: memstore.New(),
+		{name: "Evict nil value is ErrNilValue", store: memstore.New(),
 			run: func(ctx context.Context, c *smartcache.Cache[aliasUser]) (int64, error) {
 				return 0, c.Evict(ctx, nil)
 			},
-			wantErr: errContract{is: []error{smartcache.ErrNilWrite}, not: []error{smartcache.ErrCacheFailed}}},
+			wantErr: errContract{is: []error{smartcache.ErrNilValue}, not: []error{smartcache.ErrCacheFailed}}},
 		{name: "EvictByAlias delete failure", aliasStore: faultAliasStore{AliasCacheStore: delMemAliasStore(t), evictErr: cause},
 			run: func(ctx context.Context, c *smartcache.Cache[aliasUser]) (int64, error) {
 				return 0, c.EvictByAlias(ctx, email)
@@ -845,12 +845,12 @@ func TestDelete_CacheFailureContract(t *testing.T) {
 				return 0, o, err
 			},
 			wantOut: smartcache.Deleted, wantRuns: 1, wantErr: errContract{is: []error{cbErr}, not: []error{smartcache.ErrCacheFailed}}},
-		{name: "Delete nil value is ErrNilWrite and runs no deleter", store: memstore.New(), cb: cbSpec{},
+		{name: "Delete nil value is ErrNilValue and runs no deleter", store: memstore.New(), cb: cbSpec{},
 			run: func(ctx context.Context, c *smartcache.Cache[aliasUser], cb cbSpec) (int64, smartcache.Outcome, error) {
 				o, err := c.Delete(ctx, nil, cb.deleter())
 				return 0, o, err
 			},
-			wantOut: smartcache.Deleted, wantErr: errContract{is: []error{smartcache.ErrNilWrite}, not: []error{smartcache.ErrCacheFailed}}},
+			wantOut: smartcache.Deleted, wantErr: errContract{is: []error{smartcache.ErrNilValue}, not: []error{smartcache.ErrCacheFailed}}},
 		{name: "Delete underivable key is ErrNotUniqueKeyed and runs no deleter", store: memstore.New(), cb: cbSpec{},
 			run: func(ctx context.Context, c *smartcache.Cache[aliasUser], cb cbSpec) (int64, smartcache.Outcome, error) {
 				o, err := c.Delete(ctx, &aliasUser{ID: ""}, cb.deleter())

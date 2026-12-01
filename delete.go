@@ -28,7 +28,8 @@ func (c *Cache[T]) DeleteByKey(ctx context.Context, key string, deleter Deleter)
 // Delete is the value-derived form of DeleteByKey. It derives the key from val.CacheUniqueKey()
 // before it runs deleter. If the key cannot be derived (val is nil, or T is not UniqueKeyed, or the key is
 // empty), it returns that error and does not run deleter, so nothing is committed without an eviction.
-// The returned Outcome is meaningful only when the error is nil.
+// The returned Outcome is a placeholder when the deleter did not run or failed. It is meaningful when the error
+// is nil or matches ErrCacheFailed.
 func (c *Cache[T]) Delete(ctx context.Context, val *T, deleter Deleter) (Outcome, error) {
 	if deleter == nil {
 		return Deleted, c.resolve(ErrNilDeleter, nil)

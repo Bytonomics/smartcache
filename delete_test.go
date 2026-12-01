@@ -41,8 +41,8 @@ func (s delSelectiveStore) Delete(ctx context.Context, key string) error {
 	return s.CacheStore.Delete(ctx, key)
 }
 
-// deleteAssertErr fails unless got matches want. A nil want requires a nil got. A non-nil want must match
-// with errors.Is and keep the same message, which proves the error was returned unchanged.
+// deleteAssertErr fails unless got matches want. A nil want requires a nil got. Any other want must be the very
+// same error value, which proves the error was returned unchanged.
 func deleteAssertErr(t *testing.T, got, want error) {
 	t.Helper()
 	if errors.Is(want, smartcache.ErrCacheFailed) {
@@ -58,7 +58,7 @@ func deleteAssertErr(t *testing.T, got, want error) {
 		}
 		return
 	}
-	if !errors.Is(got, want) || got.Error() != want.Error() {
+	if !sameError(got, want) {
 		t.Errorf("error = %v, want %v returned unchanged", got, want)
 	}
 }
@@ -301,7 +301,7 @@ func TestDelete_AliasGroup(t *testing.T) {
 	}{
 		{name: "derives key from CacheUniqueKey and evicts the record", val: &aliasUser{ID: "app-1::u1"}, wantRuns: 1, wantEvicted: true},
 		{name: "deleter error keeps the record", val: &aliasUser{ID: "app-1::u1"}, deleterErr: errBoom, wantErr: errBoom, wantRuns: 1},
-		{name: "nil value runs no deleter", val: nil, wantErr: smartcache.ErrNilWrite},
+		{name: "nil value runs no deleter", val: nil, wantErr: smartcache.ErrNilValue},
 		{name: "empty unique key runs no deleter", val: &aliasUser{ID: ""}, wantErr: smartcache.ErrNotUniqueKeyed},
 		{name: "nil deleter is rejected", val: &aliasUser{ID: "app-1::u1"}, nilDeleter: true, wantErr: smartcache.ErrNilDeleter},
 	}
