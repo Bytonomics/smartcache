@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Bytonomics/smartcache"
+	"github.com/Bytonomics/smartcache/memstore"
 
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -17,6 +18,40 @@ import (
 
 // ptr returns a pointer to v — for building EntityOptions pointer fields.
 func ptr[T any](v T) *T { return &v }
+
+// newCacheOver registers a T cache with opts on a fresh manager over store, failing the test on error.
+func newCacheOver[T any](t *testing.T, store smartcache.CacheStore, opts *smartcache.EntityOptions) *smartcache.Cache[T] {
+	t.Helper()
+	mgr, err := smartcache.NewManager(store)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	c, err := smartcache.Register[T](mgr, "contract", opts)
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	return c
+}
+
+// newMemCache registers a T cache with opts over a fresh memstore.
+func newMemCache[T any](t *testing.T, opts *smartcache.EntityOptions) *smartcache.Cache[T] {
+	t.Helper()
+	return newCacheOver[T](t, memstore.New(), opts)
+}
+
+// newMemAliasCache registers an alias-group aliasUser cache with opts on a fresh memstore manager.
+func newMemAliasCache(t *testing.T, opts *smartcache.EntityOptions) *smartcache.Cache[aliasUser] {
+	t.Helper()
+	mgr, err := smartcache.NewManager(memstore.New())
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	c, err := smartcache.RegisterAliasGroup[aliasUser](mgr, "contract-alias", opts)
+	if err != nil {
+		t.Fatalf("RegisterAliasGroup: %v", err)
+	}
+	return c
+}
 
 // sample is the test value type.
 type sample struct{ N int }
