@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
+	"google.golang.org/grpc"
 )
 
 // OTLPConfig configures the optional OpenTelemetry OTLP metric exporter on a
@@ -30,20 +31,47 @@ type OTLPConfig struct {
 	ServiceName *string
 	// Headers are sent as gRPC metadata with every export, for example an API key. A nil or empty map sends none. Default none.
 	Headers map[string]string
+	// ResourceAttributes are added to the OTLP resource next to service.name, for example cluster or environment. A nil or empty map adds none. The key service.name is reserved: set it with ServiceName. Default none.
+	ResourceAttributes map[string]string
+}
+
+// OTLPOption customizes the exporter connection that WithOTLP builds. Without an option the
+// exporter keeps its defaults: the connection uses the otlpmetricgrpc exporter's own dial settings,
+// with TLS credentials unless OTLPConfig.Insecure is true.
+type OTLPOption func(*otlpSettings)
+
+// otlpSettings holds what OTLPOption values set. A nil dialOptions means the exporter defaults.
+type otlpSettings struct {
+	dialOptions []grpc.DialOption
+}
+
+// WithDialOptions sets the gRPC dial options of the exporter connection, for example
+// grpc.WithContextDialer to route the connection through a VPN or an overlay network.
+//
+// The options are passed to the exporter after its own defaults, so they take precedence over any
+// default they conflict with (otlpmetricgrpc.WithDialOption). The TLS or plaintext choice stays
+// with OTLPConfig.Insecure. Without this option the exporter's defaults apply.
+func WithDialOptions(opts ...grpc.DialOption) OTLPOption {
+	return func(s *otlpSettings) { s.dialOptions = append([]grpc.DialOption(nil), opts...) }
 }
 
 // resolvedOTLP is OTLPConfig with all defaults applied.
 type resolvedOTLP struct {
-	endpoint      string
-	flushInterval time.Duration
-	timeout       time.Duration
-	insecure      bool
-	serviceName   string
-	headers       map[string]string
+	endpoint           string
+	flushInterval      time.Duration
+	timeout            time.Duration
+	insecure           bool
+	serviceName        string
+	headers            map[string]string
+	resourceAttributes map[string]string
+	dialOptions        []grpc.DialOption
 }
 
-// resolveOTLP validates cfg and fills defaults. It returns an error when URL is nil.
-func resolveOTLP(cfg OTLPConfig) (*resolvedOTLP, error) {
+// resourceServiceNameKey is the resource attribute that ServiceName sets.
+const resourceServiceNameKey = "service.name"
+
+// resolveOTLP validates cfg, applies opts and fills defaults. It returns an error when URL is nil.
+func resolveOTLP(cfg OTLPConfig, opts ...OTLPOption) (*resolvedOTLP, error) {
 	if cfg.URL == nil {
 		return nil, errors.New("smartcache: WithOTLP requires a non-nil URL")
 	}
@@ -76,6 +104,24 @@ func resolveOTLP(cfg OTLPConfig) (*resolvedOTLP, error) {
 		}
 		r.headers[key] = value
 	}
+	// Copy the resource attributes for the same reason as the headers.
+	if len(cfg.ResourceAttributes) > 0 {
+		r.resourceAttributes = make(map[string]string, len(cfg.ResourceAttributes))
+	}
+	for key, value := range cfg.ResourceAttributes {
+		if key == "" {
+			return nil, errors.New("smartcache: WithOTLP resource attribute key must not be empty")
+		}
+		if key == resourceServiceNameKey {
+			return nil, errors.New("smartcache: WithOTLP resource attribute key service.name is reserved, use ServiceName")
+		}
+		r.resourceAttributes[key] = value
+	}
+	settings := &otlpSettings{}
+	for _, opt := range opts {
+		opt(settings)
+	}
+	r.dialOptions = settings.dialOptions
 	return r, nil
 }
 
@@ -94,12 +140,20 @@ func newMeterProvider(ctx context.Context, r *resolvedOTLP) (*sdkmetric.MeterPro
 	if len(r.headers) > 0 {
 		opts = append(opts, otlpmetricgrpc.WithHeaders(r.headers))
 	}
+	if len(r.dialOptions) > 0 {
+		opts = append(opts, otlpmetricgrpc.WithDialOption(r.dialOptions...))
+	}
 	exp, err := otlpmetricgrpc.New(ctx, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("smartcache: otlp metric exporter: %w", err)
 	}
 	reader := sdkmetric.NewPeriodicReader(exp, sdkmetric.WithInterval(r.flushInterval))
-	res := resource.NewSchemaless(attribute.String("service.name", r.serviceName))
+	attrs := make([]attribute.KeyValue, 0, len(r.resourceAttributes)+1)
+	attrs = append(attrs, attribute.String(resourceServiceNameKey, r.serviceName))
+	for key, value := range r.resourceAttributes {
+		attrs = append(attrs, attribute.String(key, value))
+	}
+	res := resource.NewSchemaless(attrs...)
 	return sdkmetric.NewMeterProvider(
 		sdkmetric.WithReader(reader),
 		sdkmetric.WithResource(res),

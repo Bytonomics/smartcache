@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,26 @@ func (c *headerCollector) Export(ctx context.Context, _ *colmetricspb.ExportMetr
 	}
 	select {
 	case c.headers <- md:
+	default:
+	}
+	return &colmetricspb.ExportMetricsServiceResponse{}, nil
+}
+
+// resourceCollector is a minimal OTLP metrics collector. It reports the resource
+// attributes of each export on resources without blocking the export.
+type resourceCollector struct {
+	colmetricspb.UnimplementedMetricsServiceServer
+	resources chan map[string]string
+}
+
+// Export records the string resource attributes of the first resource and acknowledges the export.
+func (c *resourceCollector) Export(_ context.Context, req *colmetricspb.ExportMetricsServiceRequest) (*colmetricspb.ExportMetricsServiceResponse, error) {
+	attrs := make(map[string]string)
+	for _, kv := range req.GetResourceMetrics()[0].GetResource().GetAttributes() {
+		attrs[kv.GetKey()] = kv.GetValue().GetStringValue()
+	}
+	select {
+	case c.resources <- attrs:
 	default:
 	}
 	return &colmetricspb.ExportMetricsServiceResponse{}, nil
@@ -302,6 +323,155 @@ func TestWithOTLP_Headers_SentAsMetadata(t *testing.T) {
 		if len(got) != 1 || got[0] != "secret" {
 			t.Errorf("x-api-key metadata: got %v, want [secret]", got)
 		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("collector received no export within 5s")
+	}
+}
+
+// TestWithOTLP_ResourceAttributes_SentOnResource verifies that the configured
+// resource attributes and the service name reach an OTLP collector on the
+// resource of the export that Shutdown flushes.
+func TestWithOTLP_ResourceAttributes_SentOnResource(t *testing.T) {
+	serviceName := "orders-cache"
+
+	tests := []struct {
+		name       string
+		attributes map[string]string
+		want       map[string]string
+	}{
+		{
+			name:       "no attributes sends only the default service name",
+			attributes: nil,
+			want:       map[string]string{"service.name": "smartcache"},
+		},
+		{
+			name:       "attributes are sent next to the service name",
+			attributes: map[string]string{"cluster": "c1", "plane": "data-us"},
+			want:       map[string]string{"service.name": serviceName, "cluster": "c1", "plane": "data-us"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			lis, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("Listen failed: %v", err)
+			}
+			collector := &resourceCollector{resources: make(chan map[string]string, 1)}
+			srv := grpc.NewServer()
+			colmetricspb.RegisterMetricsServiceServer(srv, collector)
+			serveErr := make(chan error, 1)
+			go func() { serveErr <- srv.Serve(lis) }()
+			// Serve returns nil once Stop is called, so any value here is a real failure.
+			t.Cleanup(func() {
+				srv.Stop()
+				if err := <-serveErr; err != nil {
+					t.Errorf("collector Serve failed: %v", err)
+				}
+			})
+
+			url := lis.Addr().String()
+			insecure := true
+			cfg := smartcache.OTLPConfig{URL: &url, Insecure: &insecure, ResourceAttributes: tc.attributes}
+			if tc.attributes != nil {
+				cfg.ServiceName = &serviceName
+			}
+			mgr, err := smartcache.NewManager(memstore.New(), smartcache.WithOTLP(cfg))
+			if err != nil {
+				t.Fatalf("NewManager with WithOTLP failed: %v", err)
+			}
+			c, err := smartcache.Register[sample](mgr, "m-resource", &smartcache.EntityOptions{TTL: ptr(time.Minute)})
+			if err != nil {
+				t.Fatalf("Register failed: %v", err)
+			}
+			loader := func(ctx context.Context) (*sample, error) { return &sample{N: 1}, nil }
+			if _, _, err := c.GetByKey(context.Background(), "k", loader); err != nil {
+				t.Fatalf("Get failed: %v", err)
+			}
+
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := mgr.Shutdown(shutdownCtx); err != nil {
+				t.Fatalf("Shutdown failed: %v", err)
+			}
+
+			select {
+			case got := <-collector.resources:
+				if !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("resource attributes: got %v, want %v", got, tc.want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("collector received no export within 5s")
+			}
+		})
+	}
+}
+
+// TestWithOTLP_DialOptions_RouteConnection verifies that a dialer passed in
+// OTLPConfig.DialOptions carries the exporter connection: the dialer sees the
+// collector address, and the collector receives the export.
+func TestWithOTLP_DialOptions_RouteConnection(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen failed: %v", err)
+	}
+	collector := &headerCollector{headers: make(chan metadata.MD, 1)}
+	srv := grpc.NewServer()
+	colmetricspb.RegisterMetricsServiceServer(srv, collector)
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(lis) }()
+	// Serve returns nil once Stop is called, so any value here is a real failure.
+	t.Cleanup(func() {
+		srv.Stop()
+		if err := <-serveErr; err != nil {
+			t.Errorf("collector Serve failed: %v", err)
+		}
+	})
+
+	dialed := make(chan string, 1)
+	dialer := func(ctx context.Context, addr string) (net.Conn, error) {
+		select {
+		case dialed <- addr:
+		default:
+		}
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", addr)
+	}
+
+	url := lis.Addr().String()
+	insecure := true
+	mgr, err := smartcache.NewManager(memstore.New(), smartcache.WithOTLP(
+		smartcache.OTLPConfig{URL: &url, Insecure: &insecure},
+		smartcache.WithDialOptions(grpc.WithContextDialer(dialer)),
+	))
+	if err != nil {
+		t.Fatalf("NewManager with WithOTLP failed: %v", err)
+	}
+	c, err := smartcache.Register[sample](mgr, "m-dialer", &smartcache.EntityOptions{TTL: ptr(time.Minute)})
+	if err != nil {
+		t.Fatalf("Register failed: %v", err)
+	}
+	loader := func(ctx context.Context) (*sample, error) { return &sample{N: 1}, nil }
+	if _, _, err := c.GetByKey(context.Background(), "k", loader); err != nil {
+		t.Fatalf("Get failed: %v", err)
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := mgr.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown failed: %v", err)
+	}
+
+	select {
+	case addr := <-dialed:
+		if addr != url {
+			t.Errorf("dialed address: got %q, want %q", addr, url)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("custom dialer was not used within 5s")
+	}
+	select {
+	case <-collector.headers:
 	case <-time.After(5 * time.Second):
 		t.Fatal("collector received no export within 5s")
 	}

@@ -43,7 +43,7 @@ It does nothing when `WithOTLP` was not set.
 ## OTLPConfig
 
 `OTLPConfig` is the argument to `WithOTLP`.
-Every field except `Headers` is a pointer.
+Every field except `Headers` and `ResourceAttributes` is a pointer.
 A nil pointer field uses the default shown.
 
 | Field | Type | Default | Meaning |
@@ -54,6 +54,16 @@ A nil pointer field uses the default shown.
 | `Insecure` | `*bool` | false | Uses plaintext gRPC when true. |
 | `ServiceName` | `*string` | `"smartcache"` | Value of the `service.name` resource attribute. |
 | `Headers` | `map[string]string` | none | Sent as gRPC metadata with every export, such as an API key. A nil or empty map sends none. The map is copied, so later changes do not reach the exporter. An empty key makes `WithOTLP` fail. |
+| `ResourceAttributes` | `map[string]string` | none | Added to the resource next to `service.name`, such as `cluster` or `environment`. A nil or empty map adds none. The map is copied. An empty key, or the key `service.name`, makes `WithOTLP` fail. Set the service name with `ServiceName`. |
+
+### Exporter connection options
+
+`WithOTLP(cfg, opts...)` takes optional `OTLPOption` values after the config.
+
+| Option | Meaning |
+|---|---|
+| none | The exporter uses its own defaults: the `otlpmetricgrpc` dial settings, with TLS credentials unless `Insecure` is true. |
+| `WithDialOptions(opts ...grpc.DialOption)` | Sets the gRPC dial options of the exporter connection, such as `grpc.WithContextDialer` to route it through a VPN or an overlay network. The options go to the exporter after its defaults, so they win on a conflict. `Insecure` still decides TLS. The slice is copied. |
 
 The instrumentation scope name is `github.com/Bytonomics/smartcache`.
 
@@ -155,6 +165,8 @@ func main() {
 | `ErrNilStore` | The store argument is nil. |
 | `smartcache: WithOTLP requires a non-nil URL` | `OTLPConfig.URL` is nil. This error has no sentinel value. |
 | `smartcache: WithOTLP header key must not be empty` | A key in `OTLPConfig.Headers` is empty. This error has no sentinel value. |
+| `smartcache: WithOTLP resource attribute key must not be empty` | A key in `OTLPConfig.ResourceAttributes` is empty. This error has no sentinel value. |
+| `smartcache: WithOTLP resource attribute key service.name is reserved, use ServiceName` | `OTLPConfig.ResourceAttributes` holds the key `service.name`. This error has no sentinel value. |
 | `smartcache: otlp metric exporter: ...` | The OTLP exporter could not be created. It wraps the cause. |
 
 ## Errors from Register

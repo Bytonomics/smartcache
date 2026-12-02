@@ -109,10 +109,11 @@ func WithTolerateCacheErrors() ManagerOption {
 }
 
 // WithOTLP enables OpenTelemetry OTLP metric export. It returns an error if the
-// config's URL is nil.
-func WithOTLP(cfg OTLPConfig) ManagerOption {
+// config's URL is nil. opts customize the exporter connection (see WithDialOptions);
+// without them the exporter's defaults apply.
+func WithOTLP(cfg OTLPConfig, opts ...OTLPOption) ManagerOption {
 	return func(m *Manager) error {
-		r, err := resolveOTLP(cfg)
+		r, err := resolveOTLP(cfg, opts...)
 		if err != nil {
 			return err
 		}

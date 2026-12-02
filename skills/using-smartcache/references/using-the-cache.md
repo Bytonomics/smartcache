@@ -18,7 +18,7 @@ u, _, err := users.GetByKey(ctx, id, func(ctx context.Context) (*User, error) { 
 - Missing row: return `smartcache.ErrNotFound`, never `(nil, nil)`.
 - `Put`, `Set`, `Evict`, `Delete` need `CacheUniqueKey() string`.
 - `ErrCacheFailed`: log a warning, use the value.
-- Caller bugs (bare): `ErrNilValue`, `ErrNilCallback`, `ErrNotAliasGroup`, `ErrNotUniqueKeyed`, `ErrEmptyKeyPrefix`, `ErrWildcardKeyPrefix`.
+- Caller bugs return bare errors (`ErrNilValue`, `ErrNilCallback`, `ErrNotUniqueKeyed`). Fix the call.
 - `Outcome` is for metrics. Branch on `err`.
 
 Not provided: stale serving, cross-process load dedupe, bounded memory.

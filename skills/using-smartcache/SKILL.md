@@ -6,12 +6,10 @@ description: Use SmartCache (github.com/Bytonomics/smartcache), a typed Go cache
 # Using SmartCache
 
 Your callback (loader, writer, deleter) runs first, then the cache updates.
-A cache failure returns an error matching `ErrCacheFailed` with a valid result. The database change stands. The library never logs.
+A cache failure returns an error matching `ErrCacheFailed` with a valid result. The database change stands.
 
 ```go
 if err != nil && !errors.Is(err, smartcache.ErrCacheFailed) { return err }
 ```
-
-references/: using-the-cache, features, alias-groups, reviewing-a-codebase, testing-your-caches.
 
 Source: cache.go, delete.go, manager.go. Docs: https://github.com/Bytonomics/smartcache/tree/main/docs
