@@ -20,7 +20,7 @@ Every method follows the same five rules.
 1. Your callback runs first. If it fails, its error is returned alone. It never matches `smartcache.ErrCacheFailed`. The error is unchanged, except in `GetManyByKey`, which adds context with `%w`.
 2. If the cache layer fails, the method returns an error that matches `smartcache.ErrCacheFailed`. The error wraps the real cause, so `errors.Is` also matches the cause.
 3. If `errors.Is(err, smartcache.ErrCacheFailed)` is true, your callback succeeded. Any value the method returned is valid.
-4. If you build the manager with `smartcache.WithTolerateCacheFailures()`, a cache failure returns `nil` instead. Callback errors and argument errors are still returned.
+4. If you build the manager with `smartcache.WithTolerateCacheFailures(handler)`, the handler receives each cache failure, and the method returns `nil`. Callback errors and argument errors are still returned and never reach the handler.
 5. The library never logs. You decide what to log.
 
 An argument error is a bug in the calling code. Examples are a nil callback or an empty key prefix.
@@ -45,7 +45,7 @@ It tells you that the callback worked and only the cache failed.
 
 The error text names the failed operation and the cause.
 For example, a failed write reads `smartcache: cache layer failed: write: <cause>`.
-The operation is one of `read`, `decode`, `encode`, `write`, `evict` or `key`.
+The operation is one of the `smartcache.CacheOperation` constants: `OperationRead`, `OperationWrite`, `OperationEvict`, `OperationEncode`, `OperationDecode` or `OperationKey`.
 
 ## What to do with an error
 
@@ -126,13 +126,18 @@ func main() {
 ## Tolerating cache failures
 
 Some callers only care about the result of the source of truth.
-`smartcache.WithTolerateCacheFailures()` takes no argument and is off by default.
-It applies to every cache registered on that manager.
-You cannot set it per cache.
+`smartcache.WithTolerateCacheFailures(handler)` is off by default.
+It applies to every cache registered on that manager, and you cannot set it per cache.
+The `handler` is a `smartcache.CacheFailureHandler` and is required.
+A nil handler makes `NewManager` return `smartcache.ErrNilCacheFailureHandler`.
 
-With the option on, a cache failure returns `nil`.
-The returned value and the `Outcome` do not change.
-You can still see the failure in the `Outcome`.
+With the option on, the manager calls `handler` once for each cache failure.
+The handler gets a `smartcache.CacheFailure` with the cache name, the failed `Operation` and the error.
+The method then returns `nil`. The returned value and the `Outcome` do not change.
+
+The handler runs on your goroutine, before the method returns.
+It must be fast and must not panic, because the library does not recover from a panic.
+Callback errors and argument errors never reach the handler.
 
 ```go
 package main
@@ -157,7 +162,9 @@ func main() {
 	mgr, err := smartcache.NewManager(
 		memstore.New(),
 		smartcache.WithDefaultTTL(time.Minute),
-		smartcache.WithTolerateCacheFailures(),
+		smartcache.WithTolerateCacheFailures(func(_ context.Context, f smartcache.CacheFailure) {
+			log.Printf("cache %s failed at %s: %v", f.CacheName, f.Operation, f.Err)
+		}),
 	)
 	if err != nil {
 		log.Fatal(err)
@@ -263,7 +270,7 @@ In each list, "matches `ErrCacheFailed`" means the error is `nil` when tolerated
 ## Argument errors
 
 These errors are bugs in the calling code.
-They never match `ErrCacheFailed`, and `WithTolerateCacheFailures` does not hide them.
+They never match `ErrCacheFailed`. Tolerating cache failures does not hide them, and the handler never receives them.
 
 - `ErrNilCallback`: a callback argument is `nil`. See the three kinds of nil below.
 - `ErrNilValue`: a value you pass is `nil`, or a callback returned no value. This includes a loader or writer that returns `(nil, nil)`.
@@ -297,7 +304,7 @@ For example: `smartcache: nil callback: loader passed to GetByKey`.
 
 The library returns it before any callback or cache work.
 It never matches `ErrCacheFailed`.
-`WithTolerateCacheFailures` does not change it.
+Tolerating cache failures does not change it.
 The check comes first, before every other argument error.
 It also runs before the `GetManyByKey` empty-keys shortcut.
 
@@ -323,7 +330,7 @@ This rule also holds for a `KeyScanner` that your own code wrote.
 `DeleteByKeyPrefix` runs your deleter first.
 So the row is already deleted from the source of truth.
 The cached entries stay until their TTL ends.
-With `WithTolerateCacheFailures`, the `DeleteByKeyPrefix` error becomes `nil`. The outcome stays `DeletedNotEvicted`.
+With `WithTolerateCacheFailures`, the handler receives the `DeleteByKeyPrefix` error and the call returns `nil`. The outcome stays `DeletedNotEvicted`.
 The `EvictByKeyPrefix` unsupported error is not tolerated.
 
 Use `errors.Is(err, smartcache.ErrPrefixEvictNotSupported)` to tell two cases apart.

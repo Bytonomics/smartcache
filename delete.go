@@ -15,13 +15,13 @@ type KeysDeleter func(ctx context.Context) ([]string, error)
 // deleter always runs after the argument check. A nil deleter returns an error matching ErrNilCallback before any
 // work, and never matches ErrCacheFailed. A deleter error is returned unchanged, and the cache is left
 // untouched. A cache failure during eviction returns DeletedNotEvicted with ErrCacheFailed, or nil when
-// TolerateCacheFailures is set. The Outcome describes what the deleter did.
+// the Manager tolerates cache failures. The Outcome describes what the deleter did.
 func (c *Cache[T]) DeleteByKey(ctx context.Context, key string, deleter Deleter) (Outcome, error) {
 	if deleter == nil {
-		return Deleted, c.resolve(nilCallbackError("DeleteByKey", "deleter"), nil)
+		return Deleted, c.resolve(ctx, nilCallbackError("DeleteByKey", "deleter"), nil)
 	}
 	if callbackErr := c.runDeleter(ctx, deleter); callbackErr != nil {
-		return Deleted, c.resolve(callbackErr, nil)
+		return Deleted, c.resolve(ctx, callbackErr, nil)
 	}
 	return c.deleteOutcome(ctx, c.evictKeys(ctx, key))
 }
@@ -34,11 +34,11 @@ func (c *Cache[T]) DeleteByKey(ctx context.Context, key string, deleter Deleter)
 // when the error is nil or matches ErrCacheFailed.
 func (c *Cache[T]) Delete(ctx context.Context, val *T, deleter Deleter) (Outcome, error) {
 	if deleter == nil {
-		return Deleted, c.resolve(nilCallbackError("Delete", "deleter"), nil)
+		return Deleted, c.resolve(ctx, nilCallbackError("Delete", "deleter"), nil)
 	}
 	key, err := c.uniqueKeyOf(val)
 	if err != nil {
-		return Deleted, c.resolve(err, nil)
+		return Deleted, c.resolve(ctx, err, nil)
 	}
 	// DeleteByKey resolves its own error, so the delegated result is returned as is.
 	return c.DeleteByKey(ctx, key, deleter)
@@ -48,16 +48,16 @@ func (c *Cache[T]) Delete(ctx context.Context, val *T, deleter Deleter) (Outcome
 //
 // A keysDeleter error is returned unchanged, and nothing is evicted, even when keysDeleter also returned
 // keys. If some keys fail to evict, the others are still evicted, and the result is DeletedNotEvicted with an
-// ErrCacheFailed error (nil when TolerateCacheFailures is set). An empty key list evicts nothing and returns
+// ErrCacheFailed error (nil when the Manager tolerates cache failures). An empty key list evicts nothing and returns
 // Deleted. A nil keysDeleter returns an error matching ErrNilCallback before any work, and never matches
 // ErrCacheFailed.
 func (c *Cache[T]) DeleteManyByKey(ctx context.Context, keysDeleter KeysDeleter) (Outcome, error) {
 	if keysDeleter == nil {
-		return Deleted, c.resolve(nilCallbackError("DeleteManyByKey", "keysDeleter"), nil)
+		return Deleted, c.resolve(ctx, nilCallbackError("DeleteManyByKey", "keysDeleter"), nil)
 	}
 	keys, callbackErr := c.runKeysDeleter(ctx, keysDeleter)
 	if callbackErr != nil {
-		return Deleted, c.resolve(callbackErr, nil)
+		return Deleted, c.resolve(ctx, callbackErr, nil)
 	}
 	return c.deleteOutcome(ctx, c.evictKeys(ctx, keys...))
 }
@@ -69,19 +69,19 @@ func (c *Cache[T]) DeleteManyByKey(ctx context.Context, keysDeleter KeysDeleter)
 // and never matches ErrCacheFailed. It returns ErrNotAliasGroup on a cache built with Register, before deleter
 // runs. An empty alias field or value returns ErrEmptyAlias before deleter runs. A deleter error is returned
 // unchanged and evicts nothing. A failed eviction after a successful delete returns DeletedNotEvicted with an
-// ErrCacheFailed error (nil when TolerateCacheFailures is set).
+// ErrCacheFailed error (nil when the Manager tolerates cache failures).
 func (c *Cache[T]) DeleteByAlias(ctx context.Context, alias AliasRef, deleter Deleter) (Outcome, error) {
 	if deleter == nil {
-		return Deleted, c.resolve(nilCallbackError("DeleteByAlias", "deleter"), nil)
+		return Deleted, c.resolve(ctx, nilCallbackError("DeleteByAlias", "deleter"), nil)
 	}
 	if !c.isAliasGroup {
-		return Deleted, c.resolve(ErrNotAliasGroup, nil)
+		return Deleted, c.resolve(ctx, ErrNotAliasGroup, nil)
 	}
 	if err := alias.Validate(); err != nil {
-		return Deleted, c.resolve(err, nil)
+		return Deleted, c.resolve(ctx, err, nil)
 	}
 	if callbackErr := c.runDeleter(ctx, deleter); callbackErr != nil {
-		return Deleted, c.resolve(callbackErr, nil)
+		return Deleted, c.resolve(ctx, callbackErr, nil)
 	}
 	c.metrics.recordEvict(ctx, 1)
 	return c.deleteOutcome(ctx, c.evictAliasRaw(ctx, alias))
@@ -94,17 +94,17 @@ func (c *Cache[T]) DeleteByAlias(ctx context.Context, alias AliasRef, deleter De
 // returns an error matching ErrNilCallback, checked first, before any other argument check, and it never matches
 // ErrCacheFailed. The deleter always runs after the argument checks, and a deleter error is returned unchanged with
 // a zero count. A failed prefix eviction returns the count removed so far with DeletedNotEvicted and an
-// ErrCacheFailed error (nil when TolerateCacheFailures is set). A store without prefix eviction still runs the
+// ErrCacheFailed error (nil when the Manager tolerates cache failures). A store without prefix eviction still runs the
 // deleter, and its error also matches ErrPrefixEvictNotSupported.
 func (c *Cache[T]) DeleteByKeyPrefix(ctx context.Context, keyPrefix string, deleter Deleter) (int64, Outcome, error) {
 	if deleter == nil {
-		return 0, Deleted, c.resolve(nilCallbackError("DeleteByKeyPrefix", "deleter"), nil)
+		return 0, Deleted, c.resolve(ctx, nilCallbackError("DeleteByKeyPrefix", "deleter"), nil)
 	}
 	if err := validateKeyPrefix(keyPrefix); err != nil {
-		return 0, Deleted, c.resolve(err, nil)
+		return 0, Deleted, c.resolve(ctx, err, nil)
 	}
 	if callbackErr := c.runDeleter(ctx, deleter); callbackErr != nil {
-		return 0, Deleted, c.resolve(callbackErr, nil)
+		return 0, Deleted, c.resolve(ctx, callbackErr, nil)
 	}
 	n, evictErr := c.evictPrefixRaw(ctx, keyPrefix)
 	if n > 0 {
@@ -113,7 +113,7 @@ func (c *Cache[T]) DeleteByKeyPrefix(ctx context.Context, keyPrefix string, dele
 	// A store without prefix eviction is a cache-layer gap, and the delete has already committed. It is
 	// reported as an eviction failure that wraps the unsupported error.
 	if errors.Is(evictErr, ErrPrefixEvictNotSupported) {
-		evictErr = cacheFailure("evict", evictErr)
+		evictErr = cacheFailure(OperationEvict, evictErr)
 	}
 	outcome, err := c.deleteOutcome(ctx, evictErr)
 	return n, outcome, err
@@ -125,8 +125,8 @@ func (c *Cache[T]) DeleteByKeyPrefix(ctx context.Context, keyPrefix string, dele
 func (c *Cache[T]) deleteOutcome(ctx context.Context, evictErr error) (Outcome, error) {
 	if evictErr != nil {
 		c.metrics.recordOutcome(ctx, DeletedNotEvicted)
-		return DeletedNotEvicted, c.resolve(nil, evictErr)
+		return DeletedNotEvicted, c.resolve(ctx, nil, evictErr)
 	}
 	c.metrics.recordOutcome(ctx, Deleted)
-	return Deleted, c.resolve(nil, nil)
+	return Deleted, c.resolve(ctx, nil, nil)
 }

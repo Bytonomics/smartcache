@@ -9,7 +9,7 @@ SmartCache is a Go library that puts a typed cache in front of a source of truth
 ### Structure
 
 **Manager**:
-The object that owns one Store, the defaults every Cache inherits, the Clock, the RandomSource and the optional metrics export.
+The object that owns one Store, the defaults every Cache inherits, the Clock, the RandomSource, the optional metrics export and the Cache failure handler.
 _Kind_: plain term
 
 **Cache**:
@@ -225,15 +225,24 @@ _Kind_: plain term
 _Avoid_: cache error
 
 **Tolerate cache failures**:
-The Manager setting that makes every Cache return nil for a Cache failure. The value and the Outcome do not change.
+The Manager setting that makes every Cache report each Cache failure to the Cache failure handler and return nil for it. The value and the Outcome do not change.
 _Kind_: plain term
 
+**Cache failure handler**:
+The function the Manager calls once for each Cache failure it tolerates. It runs on the Caller's goroutine.
+_Kind_: plain term
+_Avoid_: callback, error handler
+
+**Cache operation**:
+The step of the Cache layer that a Cache failure names: read, write, evict, encode, decode or key.
+_Kind_: value object
+
 **Callback error**:
-An error a Callback returns. It is passed on unchanged and never matches `ErrCacheFailed`.
+An error a Callback returns. It is passed on unchanged, never matches `ErrCacheFailed` and never reaches the Cache failure handler.
 _Kind_: plain term
 
 **Argument error**:
-An error that reports a bug in the calling code, such as a nil Callback or an empty Key prefix. Tolerate cache failures never hides it.
+An error that reports a bug in the calling code, such as a nil Callback or an empty Key prefix. Tolerate cache failures never hides it, and the Cache failure handler never receives it.
 _Kind_: plain term
 
 ### Lifetime of an entry

@@ -361,12 +361,12 @@ func checkEmptyAliasRejected(t *testing.T, c *smartcache.Cache[aliasUser], call 
 	}
 }
 
-// TestR19_EmptyAlias_NotHiddenByTolerateCacheFailures checks that TolerateCacheFailures does not hide ErrEmptyAlias.
+// TestR19_EmptyAlias_NotHiddenByTolerateCacheFailures checks that tolerating cache failures does not hide ErrEmptyAlias.
 func TestR19_EmptyAlias_NotHiddenByTolerateCacheFailures(t *testing.T) {
 	for _, call := range aliasCalls() {
 		for _, shape := range emptyAliasShapes() {
 			t.Run(call.name+" / "+shape.name, func(t *testing.T) {
-				mgr, err := smartcache.NewManager(memstore.New(), smartcache.WithTolerateCacheFailures())
+				mgr, err := smartcache.NewManager(memstore.New(), smartcache.WithTolerateCacheFailures(ignoreCacheFailure))
 				if err != nil {
 					t.Fatalf("NewManager: %v", err)
 				}

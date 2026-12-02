@@ -271,7 +271,7 @@ Nothing is evicted, and the error never matches `smartcache.ErrCacheFailed`.
 
 If the deleter succeeds but eviction fails, the result is `DeletedNotEvicted`.
 The error wraps `smartcache.ErrCacheFailed` and the real cause.
-A manager built with `smartcache.WithTolerateCacheFailures()` returns a nil error here.
+A manager built with `smartcache.WithTolerateCacheFailures(handler)` passes this error to the handler and returns a nil error.
 The `Outcome` is `DeletedNotEvicted` either way.
 
 | Situation | Deleter runs | Outcome | Error |
@@ -284,7 +284,7 @@ The `Outcome` is `DeletedNotEvicted` either way.
 | `DeleteByAlias` on a cache from `Register` | No | `Deleted` (placeholder) | `smartcache.ErrNotAliasGroup` |
 | The deleter fails | Yes | `Deleted` (placeholder) | The deleter's own error |
 | Deleter succeeds, eviction succeeds | Yes | `Deleted` | nil |
-| Deleter succeeds, eviction fails | Yes | `DeletedNotEvicted` | Matches `smartcache.ErrCacheFailed`, or nil with `WithTolerateCacheFailures()` |
+| Deleter succeeds, eviction fails | Yes | `DeletedNotEvicted` | Matches `smartcache.ErrCacheFailed`, or nil with `WithTolerateCacheFailures(handler)`, which also calls the handler |
 
 `DeleteByKeyPrefix` checks its arguments before it runs the deleter.
 A nil deleter, an empty prefix, and a prefix with `*` all fail first.
@@ -315,8 +315,8 @@ An alias-group cache needs `smartcache.PrefixAliasOps` instead.
 
 | Method | Result on a store without prefix support |
 |---|---|
-| `EvictByKeyPrefix` | Count 0 and `smartcache.ErrPrefixEvictNotSupported`. This error is returned even with `WithTolerateCacheFailures()`. |
-| `DeleteByKeyPrefix` | The deleter still runs. The result is count 0, `DeletedNotEvicted`, and an error that matches both `smartcache.ErrCacheFailed` and `smartcache.ErrPrefixEvictNotSupported`. With `WithTolerateCacheFailures()` the error is nil. |
+| `EvictByKeyPrefix` | Count 0 and `smartcache.ErrPrefixEvictNotSupported`. This error is returned even with `WithTolerateCacheFailures(handler)`, and the handler is not called. |
+| `DeleteByKeyPrefix` | The deleter still runs. The result is count 0, `DeletedNotEvicted`, and an error that matches both `smartcache.ErrCacheFailed` and `smartcache.ErrPrefixEvictNotSupported`. With `WithTolerateCacheFailures(handler)` the handler receives the error and the call returns nil. |
 
 The `DeleteByKeyPrefix` case commits the delete without any eviction.
 Check store support at startup if you rely on it.
@@ -341,7 +341,7 @@ Examples are a timeout, a node that is down, or a canceled context.
 
 With `DeleteByKeyPrefix`, the row is already deleted from the source of truth.
 The cached entries stay until their TTL ends.
-With `WithTolerateCacheFailures()` the `DeleteByKeyPrefix` error is nil.
+With `WithTolerateCacheFailures(handler)` the handler receives the `DeleteByKeyPrefix` error, and the call returns nil.
 The `EvictByKeyPrefix` error is never tolerated.
 
 Use `errors.Is(err, smartcache.ErrPrefixEvictNotSupported)` to tell two cases apart.

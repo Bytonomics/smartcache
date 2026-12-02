@@ -260,7 +260,7 @@ A cache from `Register` returns `smartcache.ErrNotAliasGroup`.
 Both return before the deleter runs.
 A deleter error is returned alone and nothing is evicted.
 A failed eviction after a successful delete gives `DeletedNotEvicted` with an error that matches `smartcache.ErrCacheFailed`.
-With `smartcache.WithTolerateCacheFailures()` that error is nil.
+With `smartcache.WithTolerateCacheFailures(handler)` the handler receives that error, and the call returns nil.
 The full rules are in [deleting.md](./deleting.md).
 
 ## Choose a slot mode

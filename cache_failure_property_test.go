@@ -60,7 +60,7 @@ func propAlias(t *testing.T, store smartcache.AliasCacheStore, tolerate bool) *s
 // tolOption returns the manager options for the tolerance setting.
 func tolOption(tolerate bool) []smartcache.ManagerOption {
 	if tolerate {
-		return []smartcache.ManagerOption{smartcache.WithTolerateCacheFailures()}
+		return []smartcache.ManagerOption{smartcache.WithTolerateCacheFailures(ignoreCacheFailure)}
 	}
 	return nil
 }

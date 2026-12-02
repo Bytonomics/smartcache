@@ -260,8 +260,8 @@ A cache failure is different.
 The call returns an error that matches `smartcache.ErrCacheFailed` and wraps the cause.
 The callback already succeeded, so the returned value is still valid.
 
-The manager option `smartcache.WithTolerateCacheFailures()` changes this.
-It makes cache failures return nil.
+The manager option `smartcache.WithTolerateCacheFailures(handler)` changes this.
+It calls `handler` once for each cache failure, and the call returns nil.
 The value and the `Outcome` stay the same either way.
 [error-handling.md](error-handling.md) covers the full rules.
 

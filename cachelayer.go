@@ -3,7 +3,6 @@ package smartcache
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/Bytonomics/smartcache/internal/keyspace"
@@ -13,15 +12,14 @@ import (
 // the alias ops, and the codec. Every primitive returns a cache-layer failure already tagged by cacheFailure,
 // or nil. A store miss is not a failure.
 
-// cacheFailure tags a failure of the cache layer. The result wraps ErrCacheFailed, the operation name, and the
-// real cause. Several causes of one operation are joined first and wrapped once. It returns nil when no cause
-// is given.
-func cacheFailure(op string, causes ...error) error {
+// cacheFailure tags a failure of the cache layer. The result wraps ErrCacheFailed, the operation, and the real
+// cause. Several causes of one operation are joined first and wrapped once. It returns nil when no cause is given.
+func cacheFailure(op CacheOperation, causes ...error) error {
 	cause := errors.Join(causes...)
 	if cause == nil {
 		return nil
 	}
-	return fmt.Errorf("%w: %s: %w", ErrCacheFailed, op, cause)
+	return &cacheFailureError{op: op, cause: cause}
 }
 
 // bindAliasGroup attaches the alias strategy for the cache's namespace and mode. It also records the prefix
@@ -47,7 +45,7 @@ func (c *Cache[T]) readRaw(ctx context.Context, key string) (raw []byte, found b
 		return nil, false, nil
 	}
 	if gErr != nil {
-		return nil, false, cacheFailure("read", gErr)
+		return nil, false, cacheFailure(OperationRead, gErr)
 	}
 	return b, true, nil
 }
@@ -60,7 +58,7 @@ func (c *Cache[T]) writeRaw(ctx context.Context, key string, b []byte, ttl time.
 	} else {
 		err = c.store.Set(ctx, c.fullKey(key), b, ttl)
 	}
-	return cacheFailure("write", err)
+	return cacheFailure(OperationWrite, err)
 }
 
 // evictRaw deletes the entry for key. Alias-group caches cascade through EvictByPrimary.
@@ -71,7 +69,7 @@ func (c *Cache[T]) evictRaw(ctx context.Context, key string) error {
 	} else {
 		err = c.store.Delete(ctx, c.fullKey(key))
 	}
-	return cacheFailure("evict", err)
+	return cacheFailure(OperationEvict, err)
 }
 
 // readAliasRaw reads the record that ref resolves to. found is false for a miss.
@@ -81,33 +79,33 @@ func (c *Cache[T]) readAliasRaw(ctx context.Context, ref AliasRef) (raw []byte, 
 		return nil, false, nil
 	}
 	if gErr != nil {
-		return nil, false, cacheFailure("read", gErr)
+		return nil, false, cacheFailure(OperationRead, gErr)
 	}
 	return b, true, nil
 }
 
 // writeAliasRaw registers ref for primary and stores b.
 func (c *Cache[T]) writeAliasRaw(ctx context.Context, primary string, ref AliasRef, b []byte, ttl time.Duration) error {
-	return cacheFailure("write", c.aliasOps.SetByAlias(ctx, primary, ref, b, ttl))
+	return cacheFailure(OperationWrite, c.aliasOps.SetByAlias(ctx, primary, ref, b, ttl))
 }
 
 // evictAliasRaw removes the whole group reachable through ref.
 func (c *Cache[T]) evictAliasRaw(ctx context.Context, ref AliasRef) error {
-	return cacheFailure("evict", c.aliasOps.EvictByAlias(ctx, ref))
+	return cacheFailure(OperationEvict, c.aliasOps.EvictByAlias(ctx, ref))
 }
 
 // encodeRaw serializes v.
 func (c *Cache[T]) encodeRaw(v *T) ([]byte, error) {
 	b, err := c.codec.Marshal(v)
 	if err != nil {
-		return nil, cacheFailure("encode", err)
+		return nil, cacheFailure(OperationEncode, err)
 	}
 	return b, nil
 }
 
 // decodeRaw deserializes raw into v.
 func (c *Cache[T]) decodeRaw(raw []byte, v *T) error {
-	return cacheFailure("decode", c.codec.Unmarshal(raw, v))
+	return cacheFailure(OperationDecode, c.codec.Unmarshal(raw, v))
 }
 
 // readManyRaw reads the bytes of every key in one batch when the store supports it, and key by key otherwise.
@@ -124,7 +122,7 @@ func (c *Cache[T]) readManyRaw(ctx context.Context, keys []string) (map[string][
 		}
 		got, err := c.batch.GetMany(ctx, full)
 		if err != nil {
-			return out, cacheFailure("read", err)
+			return out, cacheFailure(OperationRead, err)
 		}
 		for fk, b := range got {
 			out[fullToLogical[fk]] = b
@@ -169,5 +167,5 @@ func prefixEvictFailure(err error) error {
 	if errors.Is(err, ErrPrefixEvictNotSupported) {
 		return err
 	}
-	return cacheFailure("evict", err)
+	return cacheFailure(OperationEvict, err)
 }

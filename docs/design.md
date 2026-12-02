@@ -42,7 +42,7 @@ The language is Go. The checks run through the `Makefile` targets above.
 | S4 | Concurrent reads miss one Key. One Loader call runs and the others share its result. |
 | S5 | A Put runs the Writer first, then caches what it returned. A Writer error is returned unchanged and nothing is cached. |
 | S6 | A Delete runs the Deleter first, then evicts the Entries. A Deleter error leaves the Entry. |
-| S7 | A Cache failure follows a successful Callback. The valid value comes back with an error matching `ErrCacheFailed`, or nil when Tolerate cache failures is set. |
+| S7 | A Cache failure follows a successful Callback. The valid value comes back with an error matching `ErrCacheFailed`. When Tolerate cache failures is set, the Cache failure handler receives the failure and the call returns nil. |
 | S8 | An Alias read finds the record by Alias. A Cache not registered as an alias group returns `ErrNotAliasGroup`. |
 | S9 | A Key prefix eviction removes every Entry under the Key prefix. An empty or wildcard Key prefix is rejected. A Store without the ability returns `ErrPrefixEvictNotSupported`. |
 | S10 | Register rejects a duplicate cache name, a TTL of zero or less without Allow infinite, an empty Namespace and a pointer entity type. |
@@ -54,7 +54,7 @@ The language is Go. The checks run through the `Makefile` targets above.
 | ID | Rule |
 |---|---|
 | R1 | A Through operation runs its Callback before any change to the Cache. A Callback error is returned alone, unchanged, and never matches `ErrCacheFailed`. |
-| R2 | A Cache failure after a successful Callback returns the valid value with an error matching `ErrCacheFailed`, or nil when Tolerate cache failures is set. The Outcome is the same either way. |
+| R2 | A Cache failure after a successful Callback returns the valid value with an error matching `ErrCacheFailed`. When Tolerate cache failures is set, it returns nil instead. The Outcome is the same either way. |
 | R3 | A Cache never stores nil. A Callback that returns `(nil, nil)` gets `ErrNilValue` and nothing is cached. |
 | R4 | A nil Callback returns `ErrNilCallback` before any work. |
 | R5 | A TTL is positive unless Allow infinite is set. Jitter only shortens it, to within `[(1-fraction)*TTL, TTL]`, with the fraction in `[0, 1)`. |
@@ -65,13 +65,14 @@ The language is Go. The checks run through the `Makefile` targets above.
 | R10 | An Alias method works only on a Cache registered as an alias group, else `ErrNotAliasGroup`. Registering one needs a Store with the alias ability and a UniqueKeyed entity. |
 | R11 | A Key prefix is literal. It is non-empty and has no `*`. A Store without the ability returns `ErrPrefixEvictNotSupported`. |
 | R12 | A Store never sees the Cached entity. The Codec owns encoding and decoding. |
-| R13 | Tolerate cache failures hides only Cache failures. Callback errors and Argument errors are returned either way. |
+| R13 | Tolerate cache failures hides only Cache failures, and each one goes to the Cache failure handler. Callback errors and Argument errors are returned either way. |
 | R14 | The library never logs. |
 | R15 | A value-derived operation needs a UniqueKeyed entity with a non-empty Unique key, else `ErrNotUniqueKeyed`. |
 | R16 | A Cache times Loader and Load-missing calls with its Manager's Clock. |
 | R17 | A Cache draws Jitter from its Manager's RandomSource. |
 | R18 | A Store that keeps its own expiry expires Entries by its Clock. `memstore` takes one. |
 | R19 | An Alias has a non-empty field and a non-empty value. Every alias method of a Cache and of a Store's `AliasOps` rejects an empty Alias with `ErrEmptyAlias` before any Callback or Store work. |
+| R20 | A Manager that tolerates Cache failures reports each one to its Cache failure handler exactly once; Callback errors and Argument errors never reach the handler. |
 
 ## Classification
 
@@ -80,6 +81,7 @@ The language is Go. The checks run through the `Makefile` targets above.
 | Manager, Cache, Store, Codec | Plain terms. They hold configuration and state, but no business rule. |
 | Alias | Value object. `AliasRef` has two string fields and no pointer-receiver method. Neither field is empty. |
 | Outcome | Value object. A defined integer type with named constants. |
+| CacheFailure, CacheOperation | Value objects. `CacheFailure` is a plain struct. `CacheOperation` is a defined string type with named constants. |
 | Jitter | Pure function `applyJitter` in `jitter.go`. It takes the RandomSource as a parameter. |
 | Read through, Put, Set, Delete, Evict | Use cases. Each is a method on `Cache[T]`. |
 
@@ -98,6 +100,7 @@ A Caller builds the Manager and hands it the Store and the options.
 | Codec | `Codec` in `store.go` | `jsonCodec` | custom codec in `codec_contract_test.go` |
 | Clock | `Clock` in `clock.go` | `SystemClock` | `steppingClock`, `manualClock` |
 | Random source | `RandomSource` in `clock.go` | `cryptoRandom` | `randomFunc` |
+| Cache failure handler | `CacheFailureHandler` in `cachefailure.go` | None. The Caller supplies it, and `WithTolerateCacheFailures` requires it. | Recording closures in `cachefailure_test.go` |
 | Metrics export | `OTLPConfig`, `OTLPOption` in `telemetry.go` | the OTLP gRPC exporter | `WithMeterProviderForTest` with a manual reader |
 
 The root package imports no store package.
@@ -146,6 +149,7 @@ Each store package imports the root package.
 | R17 | `TestR17_WithRandomSource_NilIsRejected`, `TestR17_NewManager_RandomSourceDefault`, `TestR17_CacheDrawsJitterFromManagerRandomSource` |
 | R18 | `TestR18_MemstoreExpiresEntriesByItsClock`, `TestR18_MemstoreDefaultClock_ExpiresByWallClock`, `TestR18_MemstoreWithClock_NilPanics`, `TestR18_SystemClock_ReadsWallClock` |
 | R19 | `TestR19_EmptyAlias_IsRejected`, `TestR19_EmptyAlias_NotHiddenByTolerateCacheFailures`, `TestR19_AliasRef_Validate`, `TestR19_MemstoreAliasOps_EmptyAlias_IsRejected`, `TestR19_RedisstoreAliasOps_EmptyAlias_IsRejected` |
+| R20 | `TestR20_WithTolerateCacheFailures_NilHandlerIsRejected`, `TestR20_TolerateCacheFailures_ReportsEachFailureOnce`, `TestR20_Handler_NotCalledFor`, `TestR20_NotTolerating_StillReturnsErrCacheFailed` |
 
 Some scenarios are proved in part by a rule test.
 The rejection clauses of S9 are proved by the R11 tests.

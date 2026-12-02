@@ -258,7 +258,10 @@ func main() {
 	fmt.Println("=== Step 13: Deterministic expiry (inject a Clock into memstore) ===")
 	expiryDemo(ctx, source)
 
-	fmt.Println("=== Step 14: Cleanup ===")
+	fmt.Println("=== Step 14: Tolerate cache failures (a handler receives each one) ===")
+	tolerateDemo(ctx)
+
+	fmt.Println("=== Step 15: Cleanup ===")
 	fmt.Println("EvictManyByKey touches only the cache. It clears this example's keys so re-running starts")
 	fmt.Println("clean. The stand-in source of truth lives in memory, so it needs no cleanup.")
 	must(users.EvictManyByKey(ctx, "u_1", "u_2", "u_3", "u_5", "u_6", "u_7", "u_404",
@@ -320,6 +323,36 @@ func expiryDemo(ctx context.Context, source *fakeSourceOfTruth) {
 	}
 	must(mgr.Shutdown(ctx))
 	fmt.Println()
+}
+
+// failingWriteStore is a Store whose Set always fails, as a cache does during an outage on writes.
+type failingWriteStore struct {
+	smartcache.CacheStore
+}
+
+// Set always fails.
+func (failingWriteStore) Set(context.Context, string, []byte, time.Duration) error {
+	return errors.New("cache outage on write")
+}
+
+// tolerateDemo shows WithTolerateCacheFailures. The source of truth write succeeds and the cache write fails. The
+// handler receives the cache failure, and the call returns nil.
+func tolerateDemo(ctx context.Context) {
+	onCacheFailure := func(_ context.Context, f smartcache.CacheFailure) {
+		fmt.Printf("  [handler] cache %s failed at %s: %v\n", f.CacheName, f.Operation, f.Err)
+	}
+	mgr, err := smartcache.NewManager(failingWriteStore{CacheStore: memstore.New()},
+		smartcache.WithTolerateCacheFailures(onCacheFailure))
+	must(err)
+	users, err := smartcache.Register[User](mgr, "user", &smartcache.EntityOptions{TTL: ptrDuration(time.Minute)})
+	must(err)
+
+	user, outcome, err := users.PutByKey(ctx, "u_9", func(context.Context) (*User, error) {
+		fmt.Println("  [source of truth] writing u_9...")
+		return &User{ID: "u_9", Name: "Hedy Lamarr"}, nil
+	})
+	must(err)
+	fmt.Printf("Result: %+v, outcome=%s, err=%v  (the write committed, only caching failed)\n\n", *user, outcome, err)
 }
 
 func must(err error) {

@@ -33,8 +33,9 @@ type shutdownFlusher interface {
 type Manager struct {
 	store    CacheStore
 	defaults managerDefaults
-	// tolerateCacheFailures is set by WithTolerateCacheFailures and copied into every cache Register builds.
-	tolerateCacheFailures bool
+	// onCacheFailure is set by WithTolerateCacheFailures and copied into every cache Register builds. Nil means a
+	// cache failure is returned as ErrCacheFailed.
+	onCacheFailure CacheFailureHandler
 	// clock and random are copied into every cache Register builds. The caches time loader calls with clock
 	// and draw TTL jitter from random.
 	clock  Clock
@@ -107,11 +108,19 @@ func WithDefaultCodec(c Codec) ManagerOption {
 	return func(m *Manager) error { m.defaults.codec = c; return nil }
 }
 
-// WithTolerateCacheFailures tolerates cache-layer failures for every cache on the manager: a call returns nil for
-// them, and its result and Outcome are unchanged. Without this option, a cache-layer failure is returned as
-// ErrCacheFailed wrapping the cause. Source-of-truth failures and argument errors are returned either way.
-func WithTolerateCacheFailures() ManagerOption {
-	return func(m *Manager) error { m.tolerateCacheFailures = true; return nil }
+// WithTolerateCacheFailures tolerates cache-layer failures for every cache on the manager. For each one, the
+// manager calls onFailure once, and the call returns nil. The result and Outcome are unchanged. Without this
+// option, a cache-layer failure is returned as ErrCacheFailed wrapping the cause. Callback errors and argument
+// errors are returned either way and never reach onFailure. It returns ErrNilCacheFailureHandler when onFailure
+// is nil.
+func WithTolerateCacheFailures(onFailure CacheFailureHandler) ManagerOption {
+	return func(m *Manager) error {
+		if onFailure == nil {
+			return ErrNilCacheFailureHandler
+		}
+		m.onCacheFailure = onFailure
+		return nil
+	}
 }
 
 // WithClock sets the Clock that every cache on the manager uses to time loader calls. It returns ErrNilClock
@@ -256,17 +265,18 @@ func Register[T any](m *Manager, name string, opts *EntityOptions) (*Cache[T], e
 	}
 
 	c := &Cache[T]{
+		name:        name,
 		store:       m.store,
 		batch:       batch,
 		prefixStore: prefixStore,
 		opts: Options{
-			Namespace:             namespace,
-			TTL:                   ttl,
-			AllowInfinite:         allowInfinite,
-			NegativeTTL:           negativeTTL,
-			Codec:                 codec,
-			DisableSingleflight:   disableSF,
-			TolerateCacheFailures: m.tolerateCacheFailures,
+			Namespace:           namespace,
+			TTL:                 ttl,
+			AllowInfinite:       allowInfinite,
+			NegativeTTL:         negativeTTL,
+			Codec:               codec,
+			DisableSingleflight: disableSF,
+			OnCacheFailure:      m.onCacheFailure,
 		},
 		codec:          codec,
 		group:          group,

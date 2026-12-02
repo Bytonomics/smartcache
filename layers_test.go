@@ -95,11 +95,11 @@ func TestLayers_CallbacksOnlyInCallbacksFile(t *testing.T) {
 	}
 }
 
-// TestLayers_TolerateReadOnlyInReport fails when the TolerateCacheFailures setting is used outside its two allowed
+// TestLayers_TolerateReadOnlyInReport fails when the OnCacheFailure handler setting is used outside its two allowed
 // places. report.go is the only file that reads it. manager.go may use it only as the key that Register copies
 // the manager's value into the cache options.
 func TestLayers_TolerateReadOnlyInReport(t *testing.T) {
-	const name = "TolerateCacheFailures"
+	const name = "OnCacheFailure"
 	fset, files := parsePackageFiles(t)
 	for path, f := range files {
 		base := filepath.Base(path)

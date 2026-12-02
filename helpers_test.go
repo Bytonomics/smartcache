@@ -19,6 +19,9 @@ import (
 // ptr returns a pointer to v — for building EntityOptions pointer fields.
 func ptr[T any](v T) *T { return &v }
 
+// ignoreCacheFailure is a CacheFailureHandler for tests that tolerate cache failures without inspecting them.
+func ignoreCacheFailure(context.Context, smartcache.CacheFailure) {}
+
 // randomFunc adapts a function to smartcache.RandomSource, so a test can fix or script the jitter draws.
 type randomFunc func() float64
 

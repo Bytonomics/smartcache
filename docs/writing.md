@@ -167,7 +167,7 @@ When caching fails after a successful write, smartcache returns the value with `
 
 A failed cache update can leave an older entry in place. Call `EvictByKey` to remove it, or wait for the TTL. [deleting.md](deleting.md) covers eviction.
 
-Set `smartcache.WithTolerateCacheFailures()` on the manager to turn cache failures into nil. The value and outcome stay the same. [configuration.md](configuration.md) covers manager options.
+Pass `smartcache.WithTolerateCacheFailures(handler)` to the manager. The handler receives each cache failure, and the call returns nil. The value and outcome stay the same. [configuration.md](configuration.md) covers manager options.
 
 ### Writes are never deduplicated
 
@@ -200,7 +200,7 @@ func createUserDerived(ctx context.Context, users *smartcache.Cache[User], name 
 
 A nil writer returns `ErrNilCallback`, the same as `PutByKey`. `Put` returns the same results as `PutByKey`, with one addition. The key can fail after the write has committed. This happens when `T` does not implement `smartcache.UniqueKeyed`, or when `CacheUniqueKey()` returns an empty string.
 
-In that case `Put` returns the value with `WrittenNotCached`. The error matches both `ErrCacheFailed` and `ErrNotUniqueKeyed`. With `WithTolerateCacheFailures`, this error becomes nil, so watch the outcome in that mode.
+In that case `Put` returns the value with `WrittenNotCached`. The error matches both `ErrCacheFailed` and `ErrNotUniqueKeyed`. With `WithTolerateCacheFailures`, the handler receives this error and the call returns nil, so watch the outcome in that mode.
 
 ## Update only the cache with SetByKey and Set
 
@@ -229,7 +229,7 @@ func warm(ctx context.Context, users *smartcache.Cache[User], user *User) error 
 The rules are:
 
 1. A nil value returns `ErrNilValue`. Nothing is cached.
-2. A cache failure returns an error that matches `ErrCacheFailed`. With `WithTolerateCacheFailures` it returns nil.
+2. A cache failure returns an error that matches `ErrCacheFailed`. With `WithTolerateCacheFailures` the handler receives it, and the call returns nil.
 3. `Set` also returns `ErrNotUniqueKeyed` when `T` has no unique key or the key is empty. This error does not match `ErrCacheFailed`.
 4. The new value replaces any entry under the key, including a cached not-found marker.
 

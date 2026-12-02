@@ -43,6 +43,9 @@ var (
 	// ErrNilRandomSource is returned by WithRandomSource when the RandomSource is nil.
 	ErrNilRandomSource = errors.New("smartcache: random source must not be nil")
 
+	// ErrNilCacheFailureHandler is returned by WithTolerateCacheFailures when the CacheFailureHandler is nil.
+	ErrNilCacheFailureHandler = errors.New("smartcache: cache failure handler must not be nil")
+
 	// ErrEmptyName is returned by Register when the cache name is empty. The name
 	// is required: it is both the metric name and the default Namespace.
 	ErrEmptyName = errors.New("smartcache: cache name must not be empty")
@@ -67,7 +70,7 @@ var (
 
 	// ErrEmptyAlias is returned by GetByAlias, PutAliased, SetAliased, EvictByAlias and DeleteByAlias when
 	// AliasRef.Field or AliasRef.Value is empty. It is an argument error: it is returned bare before any
-	// Callback or Store work, it never matches ErrCacheFailed, and TolerateCacheFailures does not hide it.
+	// Callback or Store work, it never matches ErrCacheFailed, and tolerating cache failures does not hide it.
 	ErrEmptyAlias = errors.New("smartcache: alias field and value must not be empty")
 
 	// ErrAliasingNotSupported is used in the RegisterAliasGroup panic when the manager's
@@ -94,7 +97,8 @@ var (
 	// ErrCacheFailed marks a failure in the cache layer only. Guarantee: if errors.Is(err, ErrCacheFailed) then the
 	// callback succeeded and the returned value is valid. A source-of-truth error (or ErrNotFound) is returned alone and
 	// never matches ErrCacheFailed. A callback must not return an error wrapping ErrCacheFailed, because it would be
-	// returned unchanged. With TolerateCacheFailures set, the call returns nil for a cache failure.
+	// returned unchanged. With the Manager tolerating cache failures, the call returns nil for a cache failure after
+	// the handler runs.
 	ErrCacheFailed = errors.New("smartcache: cache layer failed")
 
 	// ErrNilCallback is returned when a caller-supplied callback argument is nil. It covers loader (GetByKey,
@@ -103,6 +107,6 @@ var (
 	// this sentinel as fmt.Errorf("%w: %s passed to %s", ErrNilCallback, argument, method), for example
 	// "smartcache: nil callback: loader passed to GetByKey". It is an argument error: it is returned before any
 	// source-of-truth or cache work, it never matches ErrCacheFailed, and it is returned the same way whether or not
-	// TolerateCacheFailures is set.
+	// the Manager tolerates cache failures.
 	ErrNilCallback = errors.New("smartcache: nil callback")
 )

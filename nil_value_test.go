@@ -34,7 +34,7 @@ func TestR3_SetByKey_NilValue_RejectedBeforeCodec(t *testing.T) {
 		opts []smartcache.ManagerOption
 	}{
 		{name: "default mode"},
-		{name: "tolerate mode", opts: []smartcache.ManagerOption{smartcache.WithTolerateCacheFailures()}},
+		{name: "tolerate mode", opts: []smartcache.ManagerOption{smartcache.WithTolerateCacheFailures(ignoreCacheFailure)}},
 	}
 	for i := range tests {
 		tc := &tests[i]
@@ -131,7 +131,7 @@ func managerModes() []struct {
 		opts []smartcache.ManagerOption
 	}{
 		{name: "default mode"},
-		{name: "tolerate mode", opts: []smartcache.ManagerOption{smartcache.WithTolerateCacheFailures()}},
+		{name: "tolerate mode", opts: []smartcache.ManagerOption{smartcache.WithTolerateCacheFailures(ignoreCacheFailure)}},
 	}
 }
 

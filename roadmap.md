@@ -41,7 +41,7 @@ The rules used to decide what to accept next.
 
 | Principle | What it means |
 |---|---|
-| Correct by default | The safe choice is automatic: bounded lifetime, delete-on-write, jittered expiry, and a source of truth that always runs first. A cache failure is reported as `ErrCacheFailed`, or dropped when you tolerate it. It never turns a successful source-of-truth write into a failed one. |
+| Correct by default | The safe choice is automatic: bounded lifetime, delete-on-write, jittered expiry, and a source of truth that always runs first. A cache failure is reported as `ErrCacheFailed`, or passed to your handler and returned as nil when you tolerate it. It never turns a successful source-of-truth write into a failed one. |
 | Bounded staleness, never permanent | A missed eviction always self-heals within a window, which is why serve-stale is planned and write-behind (silent data-loss risk) is excluded. |
 | Small surface | New backends, compression, and encryption arrive as adapters, not as new core features. |
 
@@ -305,12 +305,12 @@ Your callback (Loader, Writer or Deleter) always runs first. One rule then decid
 1. A callback error is returned alone and unchanged. It never matches `ErrCacheFailed`. The one exception is `GetManyByKey`, which adds context with `%w`.
 2. A cache-layer failure is returned as an error that matches `ErrCacheFailed` and wraps the real cause. It comes together with the valid result. The text names the failed step, for example `smartcache: cache layer failed: write: <cause>`.
 3. So if `errors.Is(err, ErrCacheFailed)` is true, your callback succeeded and the returned value is valid. For a delete, the row is gone.
-4. `WithTolerateCacheFailures()` turns every cache-layer failure into `nil`. It applies to every cache of the manager. The value and the `Outcome` do not change, and callback errors and argument errors are still returned.
+4. `WithTolerateCacheFailures(handler)` passes every cache-layer failure to `handler` and returns `nil`. It applies to every cache of the manager. The value and the `Outcome` do not change, and callback errors and argument errors are still returned and never reach `handler`.
 
 A successful source-of-truth write is therefore never lost to a cache failure, and a cache failure is never hidden unless you ask for that. A callback must not return an error that wraps `ErrCacheFailed`, because it would be returned unchanged. The library never logs. See [Error handling](docs/error-handling.md).
 
 ### Explicit argument errors
-A bug in the calling code gets a named error. These errors are returned before any source-of-truth or cache work. They never match `ErrCacheFailed`, and `WithTolerateCacheFailures()` does not hide them.
+A bug in the calling code gets a named error. These errors are returned before any source-of-truth or cache work. They never match `ErrCacheFailed`, and tolerating cache failures does not hide them.
 
 - **Nil value.** `ErrNilValue` is returned when you pass a nil value, or when a Loader or Writer returns `(nil, nil)`. Nothing is cached. A missing row is signalled with `ErrNotFound`, never with nil.
 - **Nil callback.** Every callback argument is checked: `loader`, `loadMissing`, `writer`, `deleter` and `keysDeleter`. The error wraps the single sentinel `ErrNilCallback` and names the argument and the method. The text is `smartcache: nil callback: <argument> passed to <Method>`, for example `smartcache: nil callback: loader passed to GetByKey`. This check runs first, before every other argument check, and before the `GetManyByKey` empty-keys shortcut.

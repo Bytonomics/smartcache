@@ -34,6 +34,7 @@ Exact signatures, outcomes, and errors. Methods on `Cache[T]` are shown without 
 | `RegisterAliasGroup` | `RegisterAliasGroup[T any](m *Manager, name string, opts *EntityOptions) (*Cache[T], error)` | No | New alias-group cache, error |
 | `NewManager` | `NewManager(store CacheStore, opts ...ManagerOption) (*Manager, error)` | No | Manager, error |
 | `Manager.Shutdown` | `(m *Manager) Shutdown(ctx context.Context) error` | No | Error |
+| `WithTolerateCacheFailures` | `WithTolerateCacheFailures(onFailure CacheFailureHandler) ManagerOption` | No | Option, or `ErrNilCacheFailureHandler` for a nil handler |
 | `WithClock` | `WithClock(c Clock) ManagerOption` | No | Option |
 | `WithRandomSource` | `WithRandomSource(r RandomSource) ManagerOption` | No | Option |
 | `AliasRef.Validate` | `(a AliasRef) Validate() error` | No | `ErrEmptyAlias` for an empty field or value |
@@ -45,6 +46,8 @@ Exact signatures, outcomes, and errors. Methods on `Cache[T]` are shown without 
 Callback types: `Loader[T]` and `Writer[T]` are `func(ctx context.Context) (*T, error)`. `Deleter` is `func(ctx context.Context) error`. `KeysDeleter` is `func(ctx context.Context) ([]string, error)`.
 
 Interfaces: `Clock` is `interface{ Now() time.Time }`. `RandomSource` is `interface{ Float64() float64 }`.
+
+`CacheFailureHandler` is `func(ctx context.Context, failure CacheFailure)`. `CacheFailure` has the fields `CacheName string`, `Operation CacheOperation` and `Err error`. `CacheOperation` is a string type. Its constants are `OperationRead`, `OperationWrite`, `OperationEvict`, `OperationEncode`, `OperationDecode` and `OperationKey`.
 
 `SystemClock` is the default `Clock` of a `Manager` and of `memstore`. It reads the wall clock. The default `RandomSource` draws from `crypto/rand`.
 
@@ -60,12 +63,12 @@ Interfaces: `Clock` is `interface{ Now() time.Time }`. `RandomSource` is `interf
 |---|---|---|---|
 | `Hit` | `GetByKey`, `GetByAlias` | Value served from the cache | No |
 | `Loaded` | `GetByKey`, `GetByAlias` | Cache missed, loader ran, value cached | No. `ErrCacheFailed` if the cache read failed first |
-| `LoadedNotCached` | `GetByKey`, `GetByAlias` | Loader ran, but caching the value failed | `ErrCacheFailed`, or nil with `WithTolerateCacheFailures()` |
+| `LoadedNotCached` | `GetByKey`, `GetByAlias` | Loader ran, but caching the value failed | `ErrCacheFailed`, or nil with `WithTolerateCacheFailures(handler)` |
 | `NegativeHit` | `GetByKey`, `GetByAlias` | Cached "not found" marker served | Yes, `ErrNotFound` |
 | `Written` | `PutByKey`, `Put`, `PutAliased` | Writer succeeded and value was cached | No |
-| `WrittenNotCached` | `PutByKey`, `Put`, `PutAliased` | Writer succeeded, but caching the value failed | `ErrCacheFailed`, or nil with `WithTolerateCacheFailures()` |
+| `WrittenNotCached` | `PutByKey`, `Put`, `PutAliased` | Writer succeeded, but caching the value failed | `ErrCacheFailed`, or nil with `WithTolerateCacheFailures(handler)` |
 | `Deleted` | `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByAlias`, `DeleteByKeyPrefix` | Deleter succeeded and the cache entry was evicted | No |
-| `DeletedNotEvicted` | `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByAlias`, `DeleteByKeyPrefix` | Row deleted, but eviction failed. Entry expires at its TTL | `ErrCacheFailed`, or nil with `WithTolerateCacheFailures()` |
+| `DeletedNotEvicted` | `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByAlias`, `DeleteByKeyPrefix` | Row deleted, but eviction failed. Entry expires at its TTL | `ErrCacheFailed`, or nil with `WithTolerateCacheFailures(handler)` |
 
 When a callback or an argument check fails, the method returns a placeholder `Outcome` with the error. The placeholder is `Loaded` for `GetByKey` and `GetByAlias`, `Written` for `Put*`, and `Deleted` for `Delete*`. `GetByAlias` returns `Hit` when called on a cache not built with `RegisterAliasGroup`. Ignore the `Outcome` in these cases.
 
@@ -83,6 +86,7 @@ All are package-level `error` values in `smartcache`, except the last row.
 | `ErrNilStore` | `NewManager` | Store argument is nil | No |
 | `ErrNilClock` | `NewManager` (`WithClock`) | The `Clock` is nil | No |
 | `ErrNilRandomSource` | `NewManager` (`WithRandomSource`) | The `RandomSource` is nil | No |
+| `ErrNilCacheFailureHandler` | `NewManager` (`WithTolerateCacheFailures`) | The `CacheFailureHandler` is nil | No |
 | `ErrEmptyName` | `Register`, `RegisterAliasGroup` | Cache name is empty | No |
 | `ErrDuplicateName` | `Register`, `RegisterAliasGroup` | Cache name is already registered on the manager | No |
 | `ErrEmptyNamespace` | `Register`, `RegisterAliasGroup` | `EntityOptions.Namespace` is set to an empty string | No |

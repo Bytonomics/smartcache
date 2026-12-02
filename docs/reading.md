@@ -176,7 +176,7 @@ The loader always has the final word. When the loader returns an error, smartcac
 
 When a cache failure happens after a successful load, smartcache returns the error as `ErrCacheFailed` wrapping the cause. The value is still valid.
 
-Set `smartcache.WithTolerateCacheFailures()` on the manager to turn these cache failures into nil. The value and outcome stay the same. [configuration.md](configuration.md) covers manager options.
+Pass `smartcache.WithTolerateCacheFailures(handler)` to the manager. The handler receives these cache failures, and the call returns nil. The value and outcome stay the same. [configuration.md](configuration.md) covers manager options.
 
 ### Branch on the error
 

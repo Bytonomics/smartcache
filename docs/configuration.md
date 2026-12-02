@@ -28,15 +28,15 @@ Pass these to `smartcache.NewManager(store, options...)`.
 | `WithDefaultNegativeTTL` | `time.Duration` | 0 (off) | Default lifetime of a cached not-found marker. 0 turns negative caching off. |
 | `WithDefaultDisableSingleflight` | `bool` | false | When true, concurrent cold loads for one key are not shared. |
 | `WithDefaultCodec` | `smartcache.Codec` | nil, which means JSON | Default serialization for caches that set no codec. |
-| `WithTolerateCacheFailures` | none | off | Cache failures return nil instead of `ErrCacheFailed`. Applies to every cache on the manager. |
+| `WithTolerateCacheFailures` | `smartcache.CacheFailureHandler` | off | Calls the handler once for each cache failure, and the call returns nil instead of `ErrCacheFailed`. Applies to every cache on the manager. A nil handler makes `NewManager` return `ErrNilCacheFailureHandler`. |
 | `WithClock` | `smartcache.Clock` | `smartcache.SystemClock` | Times Loader and Load-missing calls. A nil value makes `NewManager` return `ErrNilClock`. |
 | `WithRandomSource` | `smartcache.RandomSource` | `crypto/rand` | Decides each jitter. A nil value makes `NewManager` return `ErrNilRandomSource`. |
 | `WithOTLP` | `smartcache.OTLPConfig` | not set, so metrics are off | Exports metrics over OpenTelemetry OTLP. |
 
 `WithTolerateCacheFailures` has no per-cache override.
-It changes only the returned error.
+It changes only the returned error and calls the handler.
 The value and the `Outcome` stay the same.
-The callback error, and argument errors, are still returned.
+Callback errors and argument errors are still returned, and they never reach the handler.
 [error-handling.md](error-handling.md) explains the full rules.
 
 `Manager.Shutdown(ctx)` flushes the final metrics batch and stops the exporter.
@@ -130,7 +130,9 @@ func main() {
 		smartcache.WithDefaultTTL(time.Hour),
 		smartcache.WithDefaultJitterFraction(0.05),
 		smartcache.WithDefaultNegativeTTL(30*time.Second),
-		smartcache.WithTolerateCacheFailures(),
+		smartcache.WithTolerateCacheFailures(func(_ context.Context, f smartcache.CacheFailure) {
+			fmt.Println("cache failure:", f.CacheName, f.Operation)
+		}),
 		smartcache.WithOTLP(smartcache.OTLPConfig{
 			URL:           &url,
 			Insecure:      &insecure,
@@ -167,6 +169,7 @@ func main() {
 | `ErrNilStore` | The store argument is nil. |
 | `ErrNilClock` | `WithClock` received a nil `Clock`. |
 | `ErrNilRandomSource` | `WithRandomSource` received a nil `RandomSource`. |
+| `ErrNilCacheFailureHandler` | `WithTolerateCacheFailures` received a nil handler. |
 | `smartcache: WithOTLP requires a non-nil URL` | `OTLPConfig.URL` is nil. This error has no sentinel value. |
 | `smartcache: WithOTLP header key must not be empty` | A key in `OTLPConfig.Headers` is empty. This error has no sentinel value. |
 | `smartcache: WithOTLP resource attribute key must not be empty` | A key in `OTLPConfig.ResourceAttributes` is empty. This error has no sentinel value. |

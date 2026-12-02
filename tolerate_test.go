@@ -16,7 +16,7 @@ func tolManager(t *testing.T, store smartcache.CacheStore, tolerate bool) *smart
 	t.Helper()
 	var opts []smartcache.ManagerOption
 	if tolerate {
-		opts = append(opts, smartcache.WithTolerateCacheFailures())
+		opts = append(opts, smartcache.WithTolerateCacheFailures(ignoreCacheFailure))
 	}
 	mgr, err := smartcache.NewManager(store, opts...)
 	if err != nil {
@@ -62,7 +62,7 @@ func TestR2_TolerateCacheFailures_ManagerOption(t *testing.T) {
 }
 
 // tolCase is one method under test in the tolerance matrix. kind is "cache" (a cache-layer failure that is
-// returned by default and tolerated when TolerateCacheFailures is set), "notfound" (a loader not-found plus a
+// returned by default and tolerated when the Manager tolerates cache failures), "notfound" (a loader not-found plus a
 // cache failure: exactly ErrNotFound when tolerated), "callback" (a Callback error or argument error, identical in both
 // modes), or "ok" (no error in either mode).
 type tolCase struct {

@@ -102,7 +102,7 @@ smartcache always runs your callback first. A cache failure never stops it.
 
 If only the cache fails, the method returns your value together with an error that matches `smartcache.ErrCacheFailed`. The value is still valid. Log the error and carry on.
 
-To ignore cache failures completely, build the manager with `smartcache.WithTolerateCacheFailures()`. Callback errors are still returned.
+To tolerate cache failures, build the manager with `smartcache.WithTolerateCacheFailures(handler)`. The handler receives each cache failure once, and the call returns nil. Callback errors are still returned.
 
 See [Error handling](./docs/error-handling.md) for every case.
 
