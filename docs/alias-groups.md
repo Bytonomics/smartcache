@@ -44,7 +44,7 @@ type UniqueKeyed interface {
 
 `CacheUniqueKey()` returns the primary key of the record.
 The key can be composite, such as `provider:subscriptionID`.
-It does not have to equal your database primary key.
+It does not have to equal the primary key of your source of truth.
 The library reads it when it must learn the primary key from a value, for example on a `GetByAlias` miss.
 
 `RegisterAliasGroup` panics at startup, not at first use, for three mistakes.
@@ -169,6 +169,7 @@ The outcome is `Written` or `WrittenNotCached`.
 A writer error is returned unchanged and nothing is cached.
 A writer that returns `(nil, nil)` gives `smartcache.ErrNilValue`.
 A nil writer gives `smartcache.ErrNilCallback`, before the alias check and before any work.
+An empty alias field or value gives `smartcache.ErrEmptyAlias` before the writer runs, so nothing is written.
 The library uses the `primaryKey` you pass.
 It does not compare it with `CacheUniqueKey()`, so pass the same string.
 
@@ -184,7 +185,8 @@ func setUser(ctx context.Context, users *smartcache.Cache[User], u *User) error 
 }
 ```
 
-A nil value returns `smartcache.ErrNilValue`.
+An empty alias field or value returns `smartcache.ErrEmptyAlias`.
+A nil value returns `smartcache.ErrNilValue`, after the alias check.
 
 ## Read through an alias
 
@@ -210,6 +212,7 @@ func readByEmail(ctx context.Context, users *smartcache.Cache[User], email strin
 The outcomes are the read outcomes from [reading.md](./reading.md): `Hit`, `Loaded`, `LoadedNotCached`, and `NegativeHit`.
 Signal "does not exist" by returning `smartcache.ErrNotFound` from the loader.
 A nil loader returns `smartcache.ErrNilCallback`, before the alias check.
+An empty alias field or value returns `smartcache.ErrEmptyAlias` before the loader runs.
 
 If the loaded value has an empty `CacheUniqueKey()`, the value is still returned.
 The outcome is `LoadedNotCached`.
@@ -257,10 +260,11 @@ func deleteByEmail(ctx context.Context, users *smartcache.Cache[User], id, email
 The checks run in this order.
 A nil deleter returns an error that wraps `smartcache.ErrNilCallback`.
 A cache from `Register` returns `smartcache.ErrNotAliasGroup`.
-Both return before the deleter runs.
+An empty alias field or value returns `smartcache.ErrEmptyAlias`.
+All three return before the deleter runs.
 A deleter error is returned alone and nothing is evicted.
 A failed eviction after a successful delete gives `DeletedNotEvicted` with an error that matches `smartcache.ErrCacheFailed`.
-With `smartcache.WithTolerateCacheFailures(handler)` the handler receives that error, and the call returns nil.
+With `smartcache.WithTolerateCacheFailures(handler)` the handler receives that error once, and the call returns nil.
 The full rules are in [deleting.md](./deleting.md).
 
 ## Choose a slot mode
@@ -307,6 +311,7 @@ Both modes behave the same there.
 | Error | When |
 |---|---|
 | `smartcache.ErrNotAliasGroup` | An alias method (`GetByAlias`, `PutAliased`, `SetAliased`, `EvictByAlias`, `DeleteByAlias`) is called on a cache built with `Register`. |
+| `smartcache.ErrEmptyAlias` | An alias method got an `AliasRef` with an empty `Field` or `Value`. It is returned bare, before any callback or store work. |
 | `smartcache.ErrAliasingNotSupported` | The panic value of `RegisterAliasGroup` when the store has no alias support. |
 | `smartcache.ErrNotUniqueKeyed` | A value has an empty `CacheUniqueKey()`, or a value-derived method cannot derive a key. |
 | `smartcache.ErrNilValue` | A writer or loader returned `(nil, nil)`, or you passed a nil value to `SetAliased`. |

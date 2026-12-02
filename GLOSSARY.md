@@ -81,7 +81,7 @@ A literal string that the Keys of the Entries to remove start with. It never con
 _Kind_: plain term
 
 **Alias**:
-A secondary name for one Cached entity in an alias group, made of a field and a value, such as an email. Neither the field nor the value is ever empty.
+A secondary name for one Cached entity in an alias group, made of a field and a value, such as an email. Neither the field nor the value is ever empty: `AliasRef.Validate` rejects an empty one with `ErrEmptyAlias`.
 _Kind_: value object
 
 **Alias group**:
@@ -225,11 +225,11 @@ _Kind_: plain term
 _Avoid_: cache error
 
 **Tolerate cache failures**:
-The Manager setting that makes every Cache report each Cache failure to the Cache failure handler and return nil for it. The value and the Outcome do not change.
+The Manager setting that makes every Cache report each Cache failure to a Cache failure handler and return nil for it. It needs a non-nil handler. The value and the Outcome do not change.
 _Kind_: plain term
 
 **Cache failure handler**:
-The function the Manager calls once for each Cache failure it tolerates. It runs on the Caller's goroutine.
+The function the Manager calls once for each call that has a Cache failure it tolerates. It receives the cache name, the first failed Cache operation and the error. It runs on the Caller's goroutine, so it must be fast and must not panic.
 _Kind_: plain term
 _Avoid_: callback, error handler
 
@@ -242,7 +242,7 @@ An error a Callback returns. It is passed on unchanged, never matches `ErrCacheF
 _Kind_: plain term
 
 **Argument error**:
-An error that reports a bug in the calling code, such as a nil Callback or an empty Key prefix. Tolerate cache failures never hides it, and the Cache failure handler never receives it.
+An error that reports a bug in the calling code, such as a nil Callback, an empty Alias or an empty Key prefix. Tolerate cache failures never hides it, and the Cache failure handler never receives it.
 _Kind_: plain term
 
 ### Lifetime of an entry

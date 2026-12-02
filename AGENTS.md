@@ -42,6 +42,10 @@ Use its terms in code, docs, comments and the skill.
 Change a term only through `GLOSSARY.md`.
 Rename every identifier of that term in the same change.
 
+`docs/design.md` records the scenarios (S), rules (R), seams and checks (C) of the library.
+Every scenario and rule there names the tests that prove it.
+When you add or change a rule, add or change its test row in the same change.
+
 ## Build and test
 
 Use the Makefile targets. Run `make help` for the full list.

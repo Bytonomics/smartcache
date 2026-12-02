@@ -131,13 +131,19 @@ It applies to every cache registered on that manager, and you cannot set it per 
 The `handler` is a `smartcache.CacheFailureHandler` and is required.
 A nil handler makes `NewManager` return `smartcache.ErrNilCacheFailureHandler`.
 
-With the option on, the manager calls `handler` once for each cache failure.
+With the option on, the manager calls `handler` once for each call that has a cache failure.
 The handler gets a `smartcache.CacheFailure` with the cache name, the failed `Operation` and the error.
 The method then returns `nil`. The returned value and the `Outcome` do not change.
+
+When one call has several cache failures, the handler still runs once.
+`CacheFailure.Operation` names the first failed operation, and `CacheFailure.Err` holds every failure, joined.
+For example, a `GetByKey` whose read and write both fail reports `OperationRead`.
 
 The handler runs on your goroutine, before the method returns.
 It must be fast and must not panic, because the library does not recover from a panic.
 Callback errors and argument errors never reach the handler.
+`EvictByKeyPrefix` on a store that cannot delete by prefix returns `ErrPrefixEvictNotSupported` and does not call the handler.
+`DeleteByKeyPrefix` on the same store does call the handler, because its deleter already ran. See [Prefix eviction errors](#prefix-eviction-errors).
 
 ```go
 package main
@@ -274,7 +280,7 @@ They never match `ErrCacheFailed`. Tolerating cache failures does not hide them,
 
 - `ErrNilCallback`: a callback argument is `nil`. See the three kinds of nil below.
 - `ErrNilValue`: a value you pass is `nil`, or a callback returned no value. This includes a loader or writer that returns `(nil, nil)`.
-- `ErrNotUniqueKeyed`: a value-derived method needs a key, but the type has no usable `CacheUniqueKey()`. `Put` is the exception. After a successful write, it reports this as a cache failure.
+- `ErrNotUniqueKeyed`: a value-derived method needs a key, but the type has no usable `CacheUniqueKey()`. `Put` and `GetByAlias` are the exception. After a successful Callback, they report this as a cache failure with `OperationKey`.
 - `ErrNotAliasGroup`: an alias method ran on a cache built with `Register`.
 - `ErrEmptyAlias`: the alias field or value is empty. `GetByAlias`, `PutAliased`, `SetAliased`, `EvictByAlias` and `DeleteByAlias` return it.
 - `ErrEmptyKeyPrefix`: the key prefix is empty.
@@ -360,7 +366,7 @@ The wrapped error is returned as you built it.
 Setup problems are returned or raised when you build the manager and the caches.
 
 - `smartcache.NewManager` returns `ErrNilStore` for a `nil` store.
-- `smartcache.NewManager` returns `ErrNilClock` for a `nil` clock and `ErrNilRandomSource` for a `nil` random source.
+- `smartcache.NewManager` returns `ErrNilClock` for a `nil` clock, `ErrNilRandomSource` for a `nil` random source and `ErrNilCacheFailureHandler` for a `nil` handler.
 - `smartcache.Register` returns `ErrEmptyName`, `ErrEmptyNamespace`, `ErrDuplicateName`, `ErrInvalidTTL` or `ErrInvalidJitterFraction` for invalid input.
 - `smartcache.Register` and `smartcache.RegisterAliasGroup` panic with `ErrPointerType` when `T` is a pointer type. Use `Register[User]`, not `Register[*User]`.
 - `smartcache.RegisterAliasGroup` panics when the store does not implement `AliasCacheStore`. The panic wraps `ErrAliasingNotSupported`. It also panics when `T` does not implement `UniqueKeyed`.

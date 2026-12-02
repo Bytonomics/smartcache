@@ -126,6 +126,11 @@ type AliasOps interface {
 }
 ```
 
+An `AliasRef` has a non-empty field and a non-empty value.
+`Cache` rejects an empty one with `smartcache.ErrEmptyAlias` before it calls the handle.
+Call `ref.Validate()` first in `GetByAlias`, `SetByAlias` and `EvictByAlias`, so a caller who uses the handle directly gets the same error.
+`memstore` and both `redisstore` modes do this.
+
 The handle can also implement `smartcache.PrefixAliasOps`.
 It embeds `AliasOps` and adds one method.
 
@@ -352,7 +357,7 @@ The original Redis error stays reachable with `errors.Is`.
 `EvictByKeyPrefix` returns the unsupported error without `smartcache.ErrCacheFailed`.
 `DeleteByKeyPrefix` runs your deleter first, then returns `DeletedNotEvicted`.
 Its error matches both `smartcache.ErrPrefixEvictNotSupported` and `smartcache.ErrCacheFailed`.
-The database row is gone, and cached entries stay until their TTL ends.
+The row in the source of truth is gone, and cached entries stay until their TTL ends.
 [deleting.md](deleting.md) has the partial-count rules.
 
 ## Codec

@@ -4,8 +4,9 @@
 - Negative caching: `NegativeTTL` > 0 caches `ErrNotFound` for `GetByKey`; reads return `NegativeHit`.
 - Singleflight: concurrent misses share one load. `DisableSingleflight`.
 - Prefix eviction: `EvictByKeyPrefix`, `DeleteByKeyPrefix`. Literal, non-empty, no `*`. Redis uses SCAN, else `ErrPrefixEvictNotSupported`.
-- Stores: `memstore.New()`; `redisstore.New(conn)` with `conn` implementing `redisstore.KeyScanner`; or your own `smartcache.CacheStore`. `Codec` replaces JSON.
-- `WithTolerateCacheFailures(handler)`: each cache failure calls `handler` once, then returns nil.
-- Metrics: `WithOTLP(cfg, opts...)` needs `OTLPConfig.URL`. Call `mgr.Shutdown(ctx)` at exit. To route it through a VPN, pass `smartcache.WithDialOptions(grpc.WithContextDialer(d))`.
+- Stores: `memstore.New()`, `redisstore.New(conn)` (`conn` implements `redisstore.KeyScanner`), or your own `smartcache.CacheStore`. `Codec` replaces JSON.
+- `EntityOptions.Namespace`: defaults to the cache name, never empty.
+- `WithTolerateCacheFailures(handler)`: handler required. It runs once per failed call, then the call returns nil.
+- Metrics: `WithOTLP(cfg, opts...)` needs `OTLPConfig.URL`. End with `mgr.Shutdown(ctx)`. Via VPN: `smartcache.WithDialOptions(grpc.WithContextDialer(d))`.
 
 Source: manager.go, telemetry.go, store.go. Docs: docs/configuration.md, stores.md

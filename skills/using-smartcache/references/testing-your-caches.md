@@ -6,9 +6,9 @@ Table rows over `memstore.New()`: hit, miss then load, `ErrNotFound`, callback e
 type downStore struct{ smartcache.CacheStore }
 
 func (downStore) Set(context.Context, string, []byte, time.Duration) error { return errors.New("down") }
-// NewManager(downStore{memstore.New()}); GetByKey: ErrCacheFailed and a non-nil value
+// GetByKey over downStore{memstore.New()}: ErrCacheFailed, non-nil value
 ```
 
-`WithClock`, `WithRandomSource`, `memstore.WithClock` fix time and jitter.
+`WithClock`, `WithRandomSource`, `memstore.WithClock` fix time and jitter. Default: `SystemClock`.
 
 Source: examples/quickstart/main.go, failure_contract_test.go

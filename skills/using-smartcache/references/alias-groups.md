@@ -12,7 +12,7 @@ users.DeleteByAlias(ctx, email, deleter)
 
 - Also `SetAliased`, `EvictByAlias`. A `Register` cache returns `ErrNotAliasGroup`.
 - An empty `Field` or `Value` returns `ErrEmptyAlias`.
-- `AliasColocated` (default): one Redis slot per record, atomic, hot-slot risk.
-- `AliasSharded`: no hot slot, weaker cross-key atomicity.
+- `AliasColocated` (default): one Redis slot per cache, atomic, hot-slot risk.
+- `AliasSharded`: one slot per record, no hot slot, weaker atomicity.
 
 Source: alias.go, alias_cache.go. Docs: docs/alias-groups.md

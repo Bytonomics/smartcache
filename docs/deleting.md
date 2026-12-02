@@ -271,7 +271,7 @@ Nothing is evicted, and the error never matches `smartcache.ErrCacheFailed`.
 
 If the deleter succeeds but eviction fails, the result is `DeletedNotEvicted`.
 The error wraps `smartcache.ErrCacheFailed` and the real cause.
-A manager built with `smartcache.WithTolerateCacheFailures(handler)` passes this error to the handler and returns a nil error.
+A manager built with `smartcache.WithTolerateCacheFailures(handler)` passes this error to the handler once and returns a nil error.
 The `Outcome` is `DeletedNotEvicted` either way.
 
 | Situation | Deleter runs | Outcome | Error |
@@ -282,6 +282,7 @@ The `Outcome` is `DeletedNotEvicted` either way.
 | `DeleteByKeyPrefix` with an empty prefix | No | `Deleted` (placeholder), count 0 | `smartcache.ErrEmptyKeyPrefix` |
 | `DeleteByKeyPrefix` with a prefix containing `*` | No | `Deleted` (placeholder), count 0 | `smartcache.ErrWildcardKeyPrefix` |
 | `DeleteByAlias` on a cache from `Register` | No | `Deleted` (placeholder) | `smartcache.ErrNotAliasGroup` |
+| `DeleteByAlias` with an empty alias field or value | No | `Deleted` (placeholder) | `smartcache.ErrEmptyAlias` |
 | The deleter fails | Yes | `Deleted` (placeholder) | The deleter's own error |
 | Deleter succeeds, eviction succeeds | Yes | `Deleted` | nil |
 | Deleter succeeds, eviction fails | Yes | `DeletedNotEvicted` | Matches `smartcache.ErrCacheFailed`, or nil with `WithTolerateCacheFailures(handler)`, which also calls the handler |
@@ -380,7 +381,7 @@ smartcache evicts only after the deleter succeeds.
 If the deleter fails, the row may still exist.
 The cached copy is then still the right answer, and evicting it would only cost a reload.
 smartcache also returns the deleter's error alone.
-So `errors.Is(err, smartcache.ErrCacheFailed)` tells you the database delete worked and only the cache failed.
+So `errors.Is(err, smartcache.ErrCacheFailed)` tells you the delete in your source of truth worked and only the cache failed.
 
 ## Related
 

@@ -72,7 +72,7 @@ The language is Go. The checks run through the `Makefile` targets above.
 | R17 | A Cache draws Jitter from its Manager's RandomSource. |
 | R18 | A Store that keeps its own expiry expires Entries by its Clock. `memstore` takes one. |
 | R19 | An Alias has a non-empty field and a non-empty value. Every alias method of a Cache and of a Store's `AliasOps` rejects an empty Alias with `ErrEmptyAlias` before any Callback or Store work. |
-| R20 | A Manager that tolerates Cache failures reports each one to its Cache failure handler exactly once; Callback errors and Argument errors never reach the handler. |
+| R20 | A Manager that tolerates Cache failures reports the Cache failure of a call to its Cache failure handler exactly once, naming the first failed Cache operation. A Callback error and an Argument error never reach the handler. The handler is required, and a nil handler is rejected with `ErrNilCacheFailureHandler`. |
 
 ## Classification
 
@@ -98,8 +98,8 @@ A Caller builds the Manager and hands it the Store and the options.
 | Prefix eviction | `PrefixCacheStore` | `memstore`, `redisstore` | `memstore` |
 | Alias groups | `AliasCacheStore`, `AliasOps`, `PrefixAliasOps` in `alias.go` | `memstore`, `redisstore` Colocated and Sharded | `memstore` |
 | Codec | `Codec` in `store.go` | `jsonCodec` | custom codec in `codec_contract_test.go` |
-| Clock | `Clock` in `clock.go` | `SystemClock` | `steppingClock`, `manualClock` |
-| Random source | `RandomSource` in `clock.go` | `cryptoRandom` | `randomFunc` |
+| Clock | `Clock` in `clock.go` | `SystemClock`, the default of the Manager and of `memstore` | `steppingClock`, `manualClock` |
+| Random source | `RandomSource` in `clock.go` | `cryptoRandom`, the default of the Manager. It draws from `crypto/rand`. | `randomFunc` |
 | Cache failure handler | `CacheFailureHandler` in `cachefailure.go` | None. The Caller supplies it, and `WithTolerateCacheFailures` requires it. | Recording closures in `cachefailure_test.go` |
 | Metrics export | `OTLPConfig`, `OTLPOption` in `telemetry.go` | the OTLP gRPC exporter | `WithMeterProviderForTest` with a manual reader |
 
@@ -170,7 +170,7 @@ The pointer clause of S10 is proved by `TestR9_Register_PanicsOnPointerType`.
 | C8 | The index entry matches the placement table. | Not applicable | The library keeps no index. |
 | C9 | Nothing outside the type assigns its fields. | Pass | `Cache`, `Manager` and `store` fields are unexported. `EntityOptions`, `Options` and `AliasRef` are plain data. |
 | C10 | Interfaces contain no technology words. | Finding | `store.go` names Redis and `MGET` in comments. `AliasMode` in `alias.go` describes Redis Cluster slots. |
-| C11 | No `_Avoid_` word appears in an identifier. | Pass | The search finds none. The one hit is test data `{ns}` in `redisstore/prefix_test.go`. |
+| C11 | No `_Avoid_` word appears in an identifier. | Finding | The unexported method `fullKey` in `cache.go` and the local `fk` in `cachelayer.go` use the avoided term "full key" for a Storage key. The other hit is test data `{ns}` in `redisstore/prefix_test.go`, which is not an identifier. |
 | C12 | No bare primitive for an identifier or status. | Finding | A Key and a Namespace are plain strings that the Caller chooses. `Outcome` and `AliasMode` are defined types. |
 | C13 | Value objects cannot change after creation. | Pass | No pointer-receiver method exists on `AliasRef` or `Outcome`. |
 | C14 | Events are built only inside their aggregate. | Not applicable | The library has no events. |
@@ -186,6 +186,7 @@ The pointer clause of S10 is proved by `TestR9_Register_PanicsOnPointerType`.
 - **C1.** Move the metrics export into its own package if the root package must stay free of OpenTelemetry. This is a larger API change.
 - **C6.** Add one `CacheStore` contract suite and run it over `memstore` and `redisstore`.
 - **C10.** Describe the Alias modes without Redis Cluster words.
+- **C11.** Rename `fullKey` to `storageKey` in `cache.go`, and its callers in `cachelayer.go`.
 - **Tests.** The tests were compiled, vetted and linted. They were not run during this change.
 
 ## Related

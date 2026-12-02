@@ -258,10 +258,13 @@ func main() {
 	fmt.Println("=== Step 13: Deterministic expiry (inject a Clock into memstore) ===")
 	expiryDemo(ctx, source)
 
-	fmt.Println("=== Step 14: Tolerate cache failures (a handler receives each one) ===")
+	fmt.Println("=== Step 14: Deterministic jitter (inject a Clock and a RandomSource into the Manager) ===")
+	seamsDemo(ctx, source)
+
+	fmt.Println("=== Step 15: Tolerate cache failures (a handler receives each one) ===")
 	tolerateDemo(ctx)
 
-	fmt.Println("=== Step 15: Cleanup ===")
+	fmt.Println("=== Step 16: Cleanup ===")
 	fmt.Println("EvictManyByKey touches only the cache. It clears this example's keys so re-running starts")
 	fmt.Println("clean. The stand-in source of truth lives in memory, so it needs no cleanup.")
 	must(users.EvictManyByKey(ctx, "u_1", "u_2", "u_3", "u_5", "u_6", "u_7", "u_404",
@@ -315,6 +318,46 @@ func expiryDemo(ctx context.Context, source *fakeSourceOfTruth) {
 		{0, "cold read"},
 		{30 * time.Second, "30s later, inside the TTL"},
 		{2 * time.Minute, "2m later, past the TTL"},
+	} {
+		clock.now = clock.now.Add(step.advance)
+		_, outcome, rErr := users.GetByKey(ctx, "u_7", load)
+		must(rErr)
+		fmt.Printf("%s: outcome=%s\n", step.note, outcome)
+	}
+	must(mgr.Shutdown(ctx))
+	fmt.Println()
+}
+
+// fixedRandom is a smartcache.RandomSource that always returns the same number.
+type fixedRandom float64
+
+// Float64 returns the fixed number.
+func (r fixedRandom) Float64() float64 { return float64(r) }
+
+// seamsDemo hands the Manager a Clock and a RandomSource. The Manager times Loader calls with the Clock and draws
+// each Jitter from the RandomSource, so the jittered TTL is the same on every run. With a TTL of 1 minute, a Jitter
+// fraction of 0.2 and a random number of 0.5, the TTL is shortened by 0.5 * 0.2 * 1 minute, so it is 54 seconds. The
+// same Clock goes to memstore, so the Entry expires by the Clock that the example advances by hand. Without these
+// options the Manager uses smartcache.SystemClock and a random source that draws from crypto/rand.
+func seamsDemo(ctx context.Context, source *fakeSourceOfTruth) {
+	clock := &fakeClock{now: time.Date(2026, time.January, 1, 9, 0, 0, 0, time.UTC)}
+	mgr, err := smartcache.NewManager(memstore.New(memstore.WithClock(clock)),
+		smartcache.WithClock(clock),
+		smartcache.WithRandomSource(fixedRandom(0.5)),
+		smartcache.WithDefaultJitterFraction(0.2),
+	)
+	must(err)
+	users, err := smartcache.Register[User](mgr, "user", &smartcache.EntityOptions{TTL: ptrDuration(time.Minute)})
+	must(err)
+	load := func(ctx context.Context) (*User, error) { return source.load(ctx, "u_7") }
+
+	for _, step := range []struct {
+		advance time.Duration
+		note    string
+	}{
+		{0, "cold read"},
+		{53 * time.Second, "53s later, inside the jittered TTL of 54s"},
+		{2 * time.Second, "55s after the cold read, past the jittered TTL of 54s"},
 	} {
 		clock.now = clock.now.Add(step.advance)
 		_, outcome, rErr := users.GetByKey(ctx, "u_7", load)

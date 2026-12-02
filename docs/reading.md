@@ -111,7 +111,7 @@ func readUser(ctx context.Context, users *smartcache.Cache[User], id string) {
 		// The loader worked. user is valid. Only the cache failed.
 		fmt.Printf("%s: %s, but the cache failed: %v\n", id, user.Name, err)
 	default:
-		fmt.Printf("%s: database error: %v\n", id, err)
+		fmt.Printf("%s: loader error: %v\n", id, err)
 	}
 }
 ```
@@ -176,7 +176,7 @@ The loader always has the final word. When the loader returns an error, smartcac
 
 When a cache failure happens after a successful load, smartcache returns the error as `ErrCacheFailed` wrapping the cause. The value is still valid.
 
-Pass `smartcache.WithTolerateCacheFailures(handler)` to the manager. The handler receives these cache failures, and the call returns nil. The value and outcome stay the same. [configuration.md](configuration.md) covers manager options.
+Pass `smartcache.WithTolerateCacheFailures(handler)` to the manager. The handler is required. It receives these cache failures once, and the call returns nil. The value and outcome stay the same. [configuration.md](configuration.md) covers manager options.
 
 ### Branch on the error
 
@@ -345,9 +345,10 @@ func readByEmail(ctx context.Context, accounts *smartcache.Cache[User], email st
 `GetByAlias` follows the same contract as `GetByKey`, with these differences.
 
 1. It returns `ErrNotAliasGroup` when the cache came from `Register` and not from `RegisterAliasGroup`. A nil loader returns `ErrNilCallback` before that check.
-2. After a load, it reads the value's `CacheUniqueKey()` and registers the alias for that key.
-3. If the loaded type has no unique key, the value is returned with `LoadedNotCached`. The error matches both `ErrCacheFailed` and `ErrNotUniqueKeyed`.
-4. It does not write a not-found marker. A missing row runs the loader again on the next call.
+2. It returns `ErrEmptyAlias` when `Field` or `Value` is empty. The check runs after the two above and before the cache and the loader.
+3. After a load, it reads the value's `CacheUniqueKey()` and registers the alias for that key.
+4. If the loaded type has no unique key, the value is returned with `LoadedNotCached`. The error matches both `ErrCacheFailed` and `ErrNotUniqueKeyed`.
+5. It does not write a not-found marker. A missing row runs the loader again on the next call.
 
 ## Related
 

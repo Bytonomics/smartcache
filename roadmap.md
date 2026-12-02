@@ -121,6 +121,15 @@ Shipped. Every method reports a failure in the same way, and bad arguments are n
 | M7.1 | **[Source of truth first, one failure rule](#source-of-truth-first-one-failure-rule)** | Your callback runs first; a cache failure is tagged `ErrCacheFailed`. | Shipped | — |
 | M7.2 | **[Explicit argument errors](#explicit-argument-errors)** | A nil value, a nil callback and a bad key prefix each get a clear error. | Shipped | — |
 | M7.3 | **[Refused SCAN is reported clearly](#refused-scan-is-reported-clearly)** | A Redis that refuses `SCAN` returns `ErrPrefixEvictNotSupported`. | Shipped | — |
+| M7.4 | **[Cache failure handler](#cache-failure-handler)** | Tolerating cache failures needs a handler that receives each one. | Shipped | — |
+
+## Epic: Injectable time and randomness — M8
+
+Shipped. A test can fix the time and the random numbers that a Manager and `memstore` use.
+
+| # | Title | Description | Status | Tracker |
+| --- | --- | --- | --- | --- |
+| M8.1 | **[Injectable clock and random source](#injectable-clock-and-random-source)** | `WithClock`, `WithRandomSource` and `memstore.WithClock` make timing, jitter and expiry deterministic. | Shipped | — |
 
 ## Epic: Planned writes — P1
 
@@ -244,7 +253,7 @@ End-to-end example programs for both the in-memory and Redis backends, showing e
 Place a value you already hold straight into the cache, for when your own code already did the real write and only needs the cache updated to match. `SetByKey` takes the key you pass. `Set` derives the key from the value's `CacheUniqueKey()`. `SetAliased` caches the value under a primary key and registers an alias in an alias group. None of them runs a Writer. A nil value returns `ErrNilValue` and caches nothing.
 
 ### Central cache manager with named caches
-A manager holds the backend, a set of default options, and (optionally) a metrics exporter. You register one named cache per entity type against it; each inherits the manager's defaults and overrides only what it needs. One place owns caching configuration for a whole application.
+A manager holds the backend, a set of default options, a clock, a random source, the cache failure handler, and (optionally) a metrics exporter. You register one named cache per entity type against it; each inherits the manager's defaults and overrides only what it needs. One place owns caching configuration for a whole application.
 
 ### Batch read-through
 Look up many keys in one call. Keys already cached are served directly; every key that misses is collected and loaded in a single call to your Load-missing function, then each result is cached. It uses the backend's bulk read when the backend has one, and falls back to per-key reads otherwise. Keys that do not exist are omitted from the result.
@@ -305,7 +314,7 @@ Your callback (Loader, Writer or Deleter) always runs first. One rule then decid
 1. A callback error is returned alone and unchanged. It never matches `ErrCacheFailed`. The one exception is `GetManyByKey`, which adds context with `%w`.
 2. A cache-layer failure is returned as an error that matches `ErrCacheFailed` and wraps the real cause. It comes together with the valid result. The text names the failed step, for example `smartcache: cache layer failed: write: <cause>`.
 3. So if `errors.Is(err, ErrCacheFailed)` is true, your callback succeeded and the returned value is valid. For a delete, the row is gone.
-4. `WithTolerateCacheFailures(handler)` passes every cache-layer failure to `handler` and returns `nil`. It applies to every cache of the manager. The value and the `Outcome` do not change, and callback errors and argument errors are still returned and never reach `handler`.
+4. `WithTolerateCacheFailures(handler)` passes every cache-layer failure to `handler` and returns `nil`. It applies to every cache of the manager. The value and the `Outcome` do not change, and callback errors and argument errors are still returned and never reach `handler`. See [Cache failure handler](#cache-failure-handler).
 
 A successful source-of-truth write is therefore never lost to a cache failure, and a cache failure is never hidden unless you ask for that. A callback must not return an error that wraps `ErrCacheFailed`, because it would be returned unchanged. The library never logs. See [Error handling](docs/error-handling.md).
 
@@ -314,7 +323,8 @@ A bug in the calling code gets a named error. These errors are returned before a
 
 - **Nil value.** `ErrNilValue` is returned when you pass a nil value, or when a Loader or Writer returns `(nil, nil)`. Nothing is cached. A missing row is signalled with `ErrNotFound`, never with nil.
 - **Nil callback.** Every callback argument is checked: `loader`, `loadMissing`, `writer`, `deleter` and `keysDeleter`. The error wraps the single sentinel `ErrNilCallback` and names the argument and the method. The text is `smartcache: nil callback: <argument> passed to <Method>`, for example `smartcache: nil callback: loader passed to GetByKey`. This check runs first, before every other argument check, and before the `GetManyByKey` empty-keys shortcut.
-- **Other argument errors.** `ErrNotAliasGroup` (an alias method on a plain cache), `ErrNotUniqueKeyed` (a value-derived method on a type that is not `UniqueKeyed`, or with an empty key), `ErrEmptyKeyPrefix` and `ErrWildcardKeyPrefix`.
+- **Other argument errors.** `ErrNotAliasGroup` (an alias method on a plain cache), `ErrEmptyAlias` (an alias with an empty field or value), `ErrNotUniqueKeyed` (a value-derived method on a type that is not `UniqueKeyed`, or with an empty key), `ErrEmptyKeyPrefix` and `ErrWildcardKeyPrefix`.
+- **Construction errors.** `ErrEmptyNamespace` from `Register`, and `ErrNilClock`, `ErrNilRandomSource` and `ErrNilCacheFailureHandler` from `NewManager`.
 
 `Put` and `GetByAlias` are the exception for `ErrNotUniqueKeyed`. They have already run your callback, so they return the value with an error that matches both `ErrCacheFailed` and `ErrNotUniqueKeyed`.
 
@@ -322,6 +332,12 @@ A bug in the calling code gets a named error. These errors are returned before a
 Prefix eviction on Redis scans keys with `SCAN`. Two failures mean the connection cannot scan at all: the server refuses the command (`NOPERM`), or a proxy rejects it (`unknown command 'scan'`). `redisstore` returns both as `ErrPrefixEvictNotSupported` and keeps the original error reachable with `errors.Is`. Any other `SCAN` error, such as a timeout or a node that is down, stays a plain cache failure. A `KeyScanner` you wrote yourself gets the same rule. On a Redis Cluster, the scan error names the failing node: `redisstore: scan node <addr>: <cause>`.
 
 `EvictByKeyPrefix` returns the unsupported error bare. It does not match `ErrCacheFailed`, and tolerating cache failures does not hide it. `DeleteByKeyPrefix` runs your Deleter first, so the row is already gone. It returns `DeletedNotEvicted` with an error that matches both `ErrPrefixEvictNotSupported` and `ErrCacheFailed`. Use `errors.Is(err, ErrPrefixEvictNotSupported)` to tell "fix the Redis ACL or the proxy" from "retry later".
+
+### Cache failure handler
+`WithTolerateCacheFailures` takes a `CacheFailureHandler`, so a tolerated cache failure is never silent. The Manager calls the handler once for each call that has a cache failure, on the goroutine of the caller, and the call returns `nil`. The handler gets a `CacheFailure` with the cache name, the `CacheOperation` that failed (`OperationRead`, `OperationWrite`, `OperationEvict`, `OperationEncode`, `OperationDecode` or `OperationKey`) and the error. When one call has several failures, the operation is the first of them. Callback errors, argument errors and the bare `ErrPrefixEvictNotSupported` of `EvictByKeyPrefix` never reach the handler. A nil handler returns `ErrNilCacheFailureHandler` from `NewManager`. The handler must be fast and must not panic, because the library does not recover from a panic.
+
+### Injectable clock and random source
+A Manager takes a `Clock` and a `RandomSource`. The Manager times Loader and Load-missing calls with the Clock and draws each Jitter from the RandomSource. The defaults are `SystemClock` and a source that draws from `crypto/rand`. `WithClock` and `WithRandomSource` replace them. `memstore.New` takes `memstore.WithClock`, and it expires entries by that Clock, so a test expires entries without waiting. A nil Clock or RandomSource is rejected with `ErrNilClock` or `ErrNilRandomSource`.
 
 ### Write-through caching
 Still being designed. Nothing is built, and there is no date.

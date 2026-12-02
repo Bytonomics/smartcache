@@ -50,7 +50,8 @@ Copy the `skills/using-smartcache` folder from the repository into the skills fo
 An agent loads it when a Go project depends on `github.com/Bytonomics/smartcache`, or when you ask to add or evaluate SmartCache.
 
 - How to use the cache: setup, which method to call, error handling (including `ErrCacheFailed`), when to use it, and a review checklist.
-- The other features: TTL, jitter, negative caching, batch reads, prefix eviction and the stores.
+- The other features: TTL, jitter, namespaces, negative caching, batch reads, prefix eviction, the stores, and tolerating cache failures with a handler.
+- Testing: the `Clock` and `RandomSource` options and `memstore.WithClock`.
 - Alias groups: one record under several keys.
 - Links to the pages in this folder for the details.
 
@@ -62,7 +63,7 @@ Open your Go project in your agent, then paste one of these.
 
 ```text
 Use the using-smartcache skill. Look through this Go project and find every
-place that reads rows from a database or another slow source on a hot path.
+place that reads from a source of truth or another slow source on a hot path.
 For each one, tell me what caches it today and whether SmartCache would be
 a good fit, with the file and line. Say where another approach is the better
 choice. Do not change any code.
@@ -73,7 +74,8 @@ choice. Do not change any code.
 ```text
 Use the using-smartcache skill. Review how this project uses SmartCache.
 For each cache, check that it sets a TTL. Check that callers treat
-ErrCacheFailed as success of the callback. Check the eviction
+ErrCacheFailed as success of the callback. Check that every handler
+passed to WithTolerateCacheFailures is non-nil and is quick. Check the eviction
 order after writes. Check each alias group and that its type implements
 UniqueKeyed. Report findings grouped by file with the file and line, and
 say what the one-line fix is. Do not change any code.

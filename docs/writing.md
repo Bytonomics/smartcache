@@ -99,7 +99,7 @@ The signature is:
 func (c *Cache[T]) PutByKey(ctx context.Context, key string, writer smartcache.Writer[T]) (*T, smartcache.Outcome, error)
 ```
 
-`Writer[T]` is `func(ctx context.Context) (*T, error)`. It persists the value to your source of truth. The source of truth is your database or any other system of record.
+`Writer[T]` is `func(ctx context.Context) (*T, error)`. It persists the value to your source of truth, the system that holds the real data.
 
 `PutByKey` works in this order.
 
@@ -134,11 +134,11 @@ func createUser(ctx context.Context, users *smartcache.Cache[User], id, name str
 
 ### The writer contract
 
-Return `(value, nil)` with a non-nil value when the write succeeds. Return exactly what you wrote, because smartcache caches that value. For example, return the row with its database-assigned id and timestamps.
+Return `(value, nil)` with a non-nil value when the write succeeds. Return exactly what you wrote, because smartcache caches that value. For example, return the row with the id and timestamps that your source of truth assigned.
 
 Return `(nil, err)` when the write fails. smartcache returns your error unchanged. The cache is untouched. An older cached entry for the key stays until its TTL ends or you evict it.
 
-Never return `(nil, nil)`. The call returns `ErrNilValue` and caches nothing. The writer has already run, so your database change stands.
+Never return `(nil, nil)`. The call returns `ErrNilValue` and caches nothing. The writer has already run, so your change in the source of truth stands.
 
 Do not return an error that wraps `smartcache.ErrCacheFailed` from a writer. smartcache returns your error unchanged, so the caller would misread it as a cache failure.
 
@@ -167,7 +167,7 @@ When caching fails after a successful write, smartcache returns the value with `
 
 A failed cache update can leave an older entry in place. Call `EvictByKey` to remove it, or wait for the TTL. [deleting.md](deleting.md) covers eviction.
 
-Pass `smartcache.WithTolerateCacheFailures(handler)` to the manager. The handler receives each cache failure, and the call returns nil. The value and outcome stay the same. [configuration.md](configuration.md) covers manager options.
+Pass `smartcache.WithTolerateCacheFailures(handler)` to the manager. The handler is required. It receives each cache failure once, and the call returns nil. The value and outcome stay the same. [configuration.md](configuration.md) covers manager options.
 
 ### Writes are never deduplicated
 
@@ -262,6 +262,7 @@ func saveByEmail(ctx context.Context, accounts *smartcache.Cache[User], user *Us
 ```
 
 Both methods share the error rules of their key-taking forms. Both return `ErrNotAliasGroup` when the cache came from `Register`. `PutAliased` returns it before the writer runs. A nil writer returns `ErrNilCallback`, checked first.
+Both return `ErrEmptyAlias` when the alias field or value is empty. `PutAliased` checks it before the writer runs, so nothing is written. `SetAliased` checks it before the nil value.
 
 ## Key-taking and value-derived methods
 
@@ -277,7 +278,7 @@ type UniqueKeyed interface {
 }
 ```
 
-The unique key is a symbolic identity for the cached value. It does not have to equal the database primary key. It may be a composite such as `"provider:subscriptionID"`.
+The unique key is a symbolic identity for the cached value. It does not have to equal the primary key of the source of truth. It may be a composite such as `"provider:subscriptionID"`.
 
 smartcache checks the interface on `*T`. A method with a pointer receiver or a value receiver both work.
 
@@ -328,7 +329,7 @@ Each write and delete has a pair. One method is a Through operation: it runs you
 Use the first column to run the change on your source of truth.
 The callback runs first, so the cache changes only after it succeeds.
 
-Use the second column when your own code already changed the database, or when you only want to refresh or drop a cache entry.
+Use the second column when your own code already changed the source of truth, or when you only want to refresh or drop a cache entry.
 
 Reads work the same way. `GetByKey`, `GetManyByKey`, and `GetByAlias` check the cache and call your loader on a miss. There is no cache-only read.
 

@@ -11,7 +11,7 @@ Each term appears once, with its Go identifier next to it.
 
 ## Manager and Register
 
-A `smartcache.Manager` owns one store, a set of defaults, and an optional metrics exporter.
+A `smartcache.Manager` owns one store, a set of defaults, a `Clock`, a `RandomSource`, the cache failure handler, and an optional metrics exporter.
 You build it with `smartcache.NewManager(store, options...)`.
 `NewManager` returns `smartcache.ErrNilStore` when the store is nil.
 
@@ -195,14 +195,14 @@ A fraction of 0 turns jitter off.
 `Register` returns `smartcache.ErrInvalidJitterFraction` for a fraction below 0 or at 1 and above.
 
 Jitter keeps keys that were written together from expiring together.
-Without it, they would all miss at once and hit your database at once.
+Without it, they would all miss at once and hit your source of truth at once.
 Jitter also applies to the negative TTL.
 The configured TTL always stays the upper bound on staleness.
 
 ## Singleflight
 
 A cache stampede happens when a hot key is missing and many callers miss it at the same moment.
-All of them then query your database together.
+All of them then query your source of truth together.
 
 smartcache uses singleflight to prevent this on reads.
 When several `GetByKey` calls miss the same key on the same cache, only one runs your loader.
@@ -226,7 +226,7 @@ Then every caller that misses runs its own loader.
 ## Negative caching
 
 Negative caching remembers "not found" for a short time.
-It protects your database from repeated lookups of ids that do not exist.
+It protects your source of truth from repeated lookups of ids that do not exist.
 
 Your loader signals a missing row by returning `smartcache.ErrNotFound`.
 When `EntityOptions.NegativeTTL` is above zero, the cache stores a not-found marker for that long.
@@ -261,8 +261,9 @@ The call returns an error that matches `smartcache.ErrCacheFailed` and wraps the
 The callback already succeeded, so the returned value is still valid.
 
 The manager option `smartcache.WithTolerateCacheFailures(handler)` changes this.
-It calls `handler` once for each cache failure, and the call returns nil.
+The handler is required. It receives each cache failure once, and the call returns nil.
 The value and the `Outcome` stay the same either way.
+Callback errors and argument errors never reach the handler.
 [error-handling.md](error-handling.md) covers the full rules.
 
 ## Clock and random source

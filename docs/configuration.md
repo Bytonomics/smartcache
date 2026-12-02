@@ -28,16 +28,21 @@ Pass these to `smartcache.NewManager(store, options...)`.
 | `WithDefaultNegativeTTL` | `time.Duration` | 0 (off) | Default lifetime of a cached not-found marker. 0 turns negative caching off. |
 | `WithDefaultDisableSingleflight` | `bool` | false | When true, concurrent cold loads for one key are not shared. |
 | `WithDefaultCodec` | `smartcache.Codec` | nil, which means JSON | Default serialization for caches that set no codec. |
-| `WithTolerateCacheFailures` | `smartcache.CacheFailureHandler` | off | Calls the handler once for each cache failure, and the call returns nil instead of `ErrCacheFailed`. Applies to every cache on the manager. A nil handler makes `NewManager` return `ErrNilCacheFailureHandler`. |
+| `WithTolerateCacheFailures` | `smartcache.CacheFailureHandler` | off, so a cache failure is returned as `ErrCacheFailed` | Calls the handler once for each call that has a cache failure, and the call returns nil instead of `ErrCacheFailed`. When one call has several failures, `CacheFailure.Operation` names the first. Applies to every cache on the manager. A nil handler makes `NewManager` return `ErrNilCacheFailureHandler`. |
 | `WithClock` | `smartcache.Clock` | `smartcache.SystemClock` | Times Loader and Load-missing calls. A nil value makes `NewManager` return `ErrNilClock`. |
 | `WithRandomSource` | `smartcache.RandomSource` | `crypto/rand` | Decides each jitter. A nil value makes `NewManager` return `ErrNilRandomSource`. |
 | `WithOTLP` | `smartcache.OTLPConfig` | not set, so metrics are off | Exports metrics over OpenTelemetry OTLP. |
 
 `WithTolerateCacheFailures` has no per-cache override.
 It changes only the returned error and calls the handler.
+The handler is required. It receives one `smartcache.CacheFailure` for each call that has a cache failure.
 The value and the `Outcome` stay the same.
 Callback errors and argument errors are still returned, and they never reach the handler.
+The handler runs on the goroutine of the caller. It must be fast and must not panic.
 [error-handling.md](error-handling.md) explains the full rules.
+
+`WithClock` and `WithRandomSource` take effect for every cache registered on the manager.
+`memstore` takes its own clock through `memstore.WithClock`, because a store keeps its own expiry. See [stores.md](stores.md).
 
 `Manager.Shutdown(ctx)` flushes the final metrics batch and stops the exporter.
 It does nothing when `WithOTLP` was not set.
