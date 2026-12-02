@@ -23,8 +23,8 @@ type evictPrefixNoPrefixAliasStore struct {
 }
 
 // AliasGroup returns an AliasOps that cannot prefix-evict.
-func (s evictPrefixNoPrefixAliasStore) AliasGroup(ns string, mode smartcache.AliasMode) smartcache.AliasOps {
-	return evictPrefixNoPrefixAliasOps{AliasOps: s.AliasCacheStore.AliasGroup(ns, mode)}
+func (s evictPrefixNoPrefixAliasStore) AliasGroup(namespace string, mode smartcache.AliasMode) smartcache.AliasOps {
+	return evictPrefixNoPrefixAliasOps{AliasOps: s.AliasCacheStore.AliasGroup(namespace, mode)}
 }
 
 // evictPrefixNoPrefixAliasOps embeds the AliasOps interface only, so it lacks EvictByPrimaryPrefix.
@@ -121,9 +121,9 @@ func evictPrefixAliasWithoutCapability(t *testing.T) (int64, error) {
 	return c.EvictByKeyPrefix(context.Background(), "app-1::")
 }
 
-// TestEvictByKeyPrefix_Plain_RemovesOnlyMatchingKeys verifies that a plain cache evicts exactly the
+// TestS9_EvictByKeyPrefix_Plain_RemovesOnlyMatchingKeys verifies that a plain cache evicts exactly the
 // keys that start with the prefix, and that the prefix is matched literally.
-func TestEvictByKeyPrefix_Plain_RemovesOnlyMatchingKeys(t *testing.T) {
+func TestS9_EvictByKeyPrefix_Plain_RemovesOnlyMatchingKeys(t *testing.T) {
 	tests := []struct {
 		name        string
 		seedKeys    []string
@@ -178,9 +178,9 @@ func TestEvictByKeyPrefix_Plain_RemovesOnlyMatchingKeys(t *testing.T) {
 	}
 }
 
-// TestEvictByKeyPrefix_Alias_RemovesOnlyMatchingRecords verifies that an alias-group cache evicts the
+// TestS9_EvictByKeyPrefix_Alias_RemovesOnlyMatchingRecords verifies that an alias-group cache evicts the
 // records whose primary key matches, and that their alias pointers go with them, in both modes.
-func TestEvictByKeyPrefix_Alias_RemovesOnlyMatchingRecords(t *testing.T) {
+func TestS9_EvictByKeyPrefix_Alias_RemovesOnlyMatchingRecords(t *testing.T) {
 	bothModes(t, func(t *testing.T, c *smartcache.Cache[aliasUser]) {
 		ctx := context.Background()
 		seedAlias(t, c, "app-1::u1", "Ada", "a1@x.com")
@@ -211,9 +211,9 @@ func TestEvictByKeyPrefix_Alias_RemovesOnlyMatchingRecords(t *testing.T) {
 	})
 }
 
-// TestEvictByKeyPrefix_EmptyPrefix_RejectsAndDeletesNothing verifies that an empty prefix is refused
+// TestR11_EvictByKeyPrefix_EmptyPrefix_RejectsAndDeletesNothing verifies that an empty prefix is refused
 // with ErrEmptyKeyPrefix instead of matching, and therefore flushing, every entry.
-func TestEvictByKeyPrefix_EmptyPrefix_RejectsAndDeletesNothing(t *testing.T) {
+func TestR11_EvictByKeyPrefix_EmptyPrefix_RejectsAndDeletesNothing(t *testing.T) {
 	t.Run("Plain", func(t *testing.T) {
 		ctx := context.Background()
 		c := newEvictPrefixPlain(t, memstore.New(), "empty-plain")
@@ -248,9 +248,9 @@ func TestEvictByKeyPrefix_EmptyPrefix_RejectsAndDeletesNothing(t *testing.T) {
 	})
 }
 
-// TestEvictByKeyPrefix_UnsupportedStore_ReturnsErrPrefixEvictNotSupported verifies that a store, or an
+// TestR11_EvictByKeyPrefix_UnsupportedStore_ReturnsErrPrefixEvictNotSupported verifies that a store, or an
 // alias AliasOps, without prefix eviction reports ErrPrefixEvictNotSupported and removes nothing.
-func TestEvictByKeyPrefix_UnsupportedStore_ReturnsErrPrefixEvictNotSupported(t *testing.T) {
+func TestR11_EvictByKeyPrefix_UnsupportedStore_ReturnsErrPrefixEvictNotSupported(t *testing.T) {
 	tests := []struct {
 		name  string
 		evict func(t *testing.T) (int64, error)
@@ -380,9 +380,9 @@ func (s *evictPrefixSpyStore) DeleteByPrefix(ctx context.Context, keyPrefix stri
 	return s.PrefixCacheStore.DeleteByPrefix(ctx, keyPrefix)
 }
 
-// TestEvictByKeyPrefix_WildcardPrefix_RejectsAndDeletesNothing verifies that a keyPrefix containing '*' is
+// TestR11_EvictByKeyPrefix_WildcardPrefix_RejectsAndDeletesNothing verifies that a keyPrefix containing '*' is
 // refused with ErrWildcardKeyPrefix before the store is reached, so no entry is removed on either cache kind.
-func TestEvictByKeyPrefix_WildcardPrefix_RejectsAndDeletesNothing(t *testing.T) {
+func TestR11_EvictByKeyPrefix_WildcardPrefix_RejectsAndDeletesNothing(t *testing.T) {
 	for _, prefix := range []string{"*", "app-1::*", "*::a", "a*b", "**"} {
 		t.Run(prefix, func(t *testing.T) {
 			t.Run("Plain", func(t *testing.T) { assertWildcardRejectedPlain(t, prefix) })

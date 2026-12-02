@@ -36,10 +36,10 @@ func main() {
 		panic(err)
 	}
 
-	// db stands in for your database, the source of truth.
-	db := map[string]*User{"u_1": {ID: "u_1", Name: "Ada Lovelace"}}
+	// source is a stand-in for the source of truth.
+	source := map[string]*User{"u_1": {ID: "u_1", Name: "Ada Lovelace"}}
 	load := func(context.Context) (*User, error) {
-		user, ok := db["u_1"]
+		user, ok := source["u_1"]
 		if !ok {
 			return nil, smartcache.ErrNotFound
 		}
@@ -47,7 +47,7 @@ func main() {
 	}
 
 	// 3. Set: put a value you already hold into the cache.
-	if err := users.SetByKey(ctx, "u_1", db["u_1"]); err != nil {
+	if err := users.SetByKey(ctx, "u_1", source["u_1"]); err != nil {
 		panic(err)
 	}
 
@@ -60,7 +60,7 @@ func main() {
 
 	// 5. Delete: run your delete first, then remove the cache entry.
 	outcome, err = users.DeleteByKey(ctx, "u_1", func(context.Context) error {
-		delete(db, "u_1")
+		delete(source, "u_1")
 		return nil
 	})
 	if err != nil {
@@ -68,7 +68,7 @@ func main() {
 	}
 	fmt.Println(outcome) // Deleted
 
-	// The entry is gone, so Get calls load, and the database reports not found.
+	// The entry is gone, so Get calls load, and the source of truth reports not found.
 	_, _, err = users.GetByKey(ctx, "u_1", load)
 	fmt.Println(errors.Is(err, smartcache.ErrNotFound)) // true
 }

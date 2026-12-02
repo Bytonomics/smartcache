@@ -12,8 +12,8 @@ type uncomparableErr []string
 // Error returns a fixed text.
 func (uncomparableErr) Error() string { return "uncomparable" }
 
-// TestSameError verifies that sameError accepts only the identical error: a wrapper with the same text, a copy
-// with the same text, and an uncomparable error are all rejected without a panic.
+// TestSameError verifies that sameError accepts only the identical error: an error that wraps the target with the
+// same text, a copy with the same text, and an uncomparable error are all rejected without a panic.
 func TestSameError(t *testing.T) {
 	base := errors.New("boom")
 	bad := uncomparableErr{"a"}
@@ -28,8 +28,8 @@ func TestSameError(t *testing.T) {
 		{name: "got nil", got: nil, want: base, same: false},
 		{name: "want nil", got: base, want: nil, same: false},
 		{name: "another error with the same text", got: errors.New("boom"), want: base, same: false},
-		{name: "wrapper that keeps the text", got: fmt.Errorf("%w", base), want: base, same: false},
-		{name: "wrapper with context", got: fmt.Errorf("ctx: %w", base), want: base, same: false},
+		{name: "error that wraps the target and keeps the text", got: fmt.Errorf("%w", base), want: base, same: false},
+		{name: "error that wraps the target with context", got: fmt.Errorf("ctx: %w", base), want: base, same: false},
 		{name: "uncomparable on both sides", got: bad, want: bad, same: false},
 		{name: "uncomparable on one side", got: bad, want: base, same: false},
 	}

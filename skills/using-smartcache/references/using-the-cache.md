@@ -10,9 +10,9 @@ u, _, err := users.GetByKey(ctx, id, func(ctx context.Context) (*User, error) { 
 |---|---|
 | Read one | `GetByKey(ctx, key, loader)` |
 | Read many | `GetManyByKey(ctx, keys, loadMissing)` |
-| Write database, then cache | `PutByKey(ctx, key, writer)` |
-| Cache a value you hold | `SetByKey(ctx, key, val)` |
-| Delete database, then evict | `DeleteByKey(ctx, key, deleter)` |
+| Write, then cache | `PutByKey(ctx, key, writer)` |
+| Cache a value you saved | `SetByKey(ctx, key, val)` |
+| Delete, then evict | `DeleteByKey(ctx, key, deleter)` |
 | Evict only | `EvictByKey(ctx, key)` |
 
 - Missing row: return `smartcache.ErrNotFound`, never `(nil, nil)`.

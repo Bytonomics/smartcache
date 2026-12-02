@@ -41,8 +41,8 @@ func awaitCallers(store *gatedStore, n int) func() {
 	}
 }
 
-// TestSingleflight_ConcurrentColdReadsShareOneLoad checks one loader run and one shared pointer for concurrent reads.
-func TestSingleflight_ConcurrentColdReadsShareOneLoad(t *testing.T) {
+// TestS4_Singleflight_ConcurrentColdReadsShareOneLoad checks one loader run and one shared pointer for concurrent reads.
+func TestS4_Singleflight_ConcurrentColdReadsShareOneLoad(t *testing.T) {
 	for _, n := range []int{2, 8} {
 		t.Run(fmt.Sprintf("callers=%d", n), func(t *testing.T) {
 			ctx := context.Background()
@@ -116,6 +116,84 @@ func TestSingleflight_LoaderGetsFirstCallerContext(t *testing.T) {
 			wg.Wait()
 			if first != 1 {
 				t.Errorf("loader received caller %d's context, want caller 1's", first)
+			}
+		})
+	}
+}
+
+// runConcurrently runs fn on callers goroutines and waits until all of them return.
+func runConcurrently(callers int, fn func()) {
+	var wg sync.WaitGroup
+	for range callers {
+		wg.Go(fn)
+	}
+	wg.Wait()
+}
+
+// TestR7_Singleflight_ScopeAndDisable verifies where singleflight applies. Concurrent deleters, concurrent read-many
+// loads and concurrent Gets with DisableSingleflight each run their callback once per concurrent caller.
+func TestR7_Singleflight_ScopeAndDisable(t *testing.T) {
+	const callers = 4
+	ctx := context.Background()
+	tests := []struct {
+		name string
+		run  func(t *testing.T) int64
+	}{
+		{name: "DeleteByKey deleter runs once per caller", run: func(t *testing.T) int64 {
+			c := newMemCache[sample](t, &smartcache.EntityOptions{TTL: ptr(time.Minute)})
+			var calls atomic.Int64
+			deleter := func(context.Context) error {
+				calls.Add(1)
+				time.Sleep(20 * time.Millisecond)
+				return nil
+			}
+			runConcurrently(callers, func() {
+				if _, err := c.DeleteByKey(ctx, "same", deleter); err != nil {
+					t.Errorf("DeleteByKey: %v", err)
+				}
+			})
+			return calls.Load()
+		}},
+		{name: "GetManyByKey loadMissing runs once per caller", run: func(t *testing.T) int64 {
+			store := &gatedStore{CacheStore: memstore.New(), gets: make(chan struct{}, callers)}
+			c := newCacheOver[sample](t, store, &smartcache.EntityOptions{TTL: ptr(time.Minute)})
+			await := awaitCallers(store, callers)
+			var loads atomic.Int64
+			loadMissing := func(context.Context, []string) (map[string]*sample, error) {
+				loads.Add(1)
+				await()
+				return map[string]*sample{"same": {N: 1}}, nil
+			}
+			runConcurrently(callers, func() {
+				if _, err := c.GetManyByKey(ctx, []string{"same"}, loadMissing); err != nil {
+					t.Errorf("GetManyByKey: %v", err)
+				}
+			})
+			return loads.Load()
+		}},
+		{name: "GetByKey with DisableSingleflight runs the loader once per caller", run: func(t *testing.T) int64 {
+			store := &gatedStore{CacheStore: memstore.New(), gets: make(chan struct{}, callers)}
+			c := newCacheOver[sample](t, store, &smartcache.EntityOptions{TTL: ptr(time.Minute), DisableSingleflight: ptr(true)})
+			await := awaitCallers(store, callers)
+			var loads atomic.Int64
+			loader := func(context.Context) (*sample, error) {
+				loads.Add(1)
+				await()
+				return &sample{N: 1}, nil
+			}
+			runConcurrently(callers, func() {
+				if _, _, err := c.GetByKey(ctx, "same", loader); err != nil {
+					t.Errorf("GetByKey: %v", err)
+				}
+			})
+			return loads.Load()
+		}},
+	}
+	for i := range tests {
+		tc := &tests[i]
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.run(t); got != callers {
+				t.Errorf("callback runs = %d, want %d (one per concurrent caller)", got, callers)
 			}
 		})
 	}

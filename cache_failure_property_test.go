@@ -60,7 +60,7 @@ func propAlias(t *testing.T, store smartcache.AliasCacheStore, tolerate bool) *s
 // tolOption returns the manager options for the tolerance setting.
 func tolOption(tolerate bool) []smartcache.ManagerOption {
 	if tolerate {
-		return []smartcache.ManagerOption{smartcache.WithTolerateCacheErrors()}
+		return []smartcache.ManagerOption{smartcache.WithTolerateCacheFailures()}
 	}
 	return nil
 }
@@ -75,12 +75,12 @@ func pick[T any](cb error, val T) (T, error) {
 	return val, nil
 }
 
-// TestCacheFailure_PropertyCallbackErrorIsNeverWrapped is a property test over every exported Cache method. For
+// TestR1_CacheFailure_PropertyCallbackErrorIsNeverWrapped is a property test over every exported Cache method. For
 // each method, each callback error, and each tolerance setting, it checks the invariant: whenever the returned
 // error matches ErrCacheFailed, the callback succeeded, so the returned value is valid.
-func TestCacheFailure_PropertyCallbackErrorIsNeverWrapped(t *testing.T) {
+func TestR1_CacheFailure_PropertyCallbackErrorIsNeverWrapped(t *testing.T) {
 	cause := errors.New("forced cache failure")
-	dbErr := errors.New("forced database failure")
+	callbackErr := errors.New("forced source of truth failure")
 	email := smartcache.AliasRef{Field: "email", Value: "a1@x.com"}
 	user := &aliasUser{ID: "app-1::u1", Name: "Ada", Email: "a1@x.com"}
 	failAll := func() faultStore {
@@ -92,7 +92,7 @@ func TestCacheFailure_PropertyCallbackErrorIsNeverWrapped(t *testing.T) {
 	failPrefix := func() evictPrefixFailingStore {
 		return evictPrefixFailingStore{CacheStore: memstore.New(), err: cause}
 	}
-	cbVariants := []error{nil, smartcache.ErrNotFound, dbErr, fmt.Errorf("repo: %w", smartcache.ErrNotFound), fmt.Errorf("repo: %w", dbErr)}
+	cbVariants := []error{nil, smartcache.ErrNotFound, callbackErr, fmt.Errorf("repo: %w", smartcache.ErrNotFound), fmt.Errorf("repo: %w", callbackErr)}
 
 	methods := []struct {
 		name string

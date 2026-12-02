@@ -129,7 +129,7 @@ func prefixOps(t *testing.T, conn redisstore.RedisConn, mode smartcache.AliasMod
 	return po
 }
 
-func TestGlobLiteral(t *testing.T) {
+func TestR11_GlobLiteral(t *testing.T) {
 	cases := []struct {
 		name string
 		in   string

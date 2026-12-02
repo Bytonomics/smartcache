@@ -9,7 +9,7 @@ Exact signatures, outcomes, and errors. Methods on `Cache[T]` are shown without 
 
 ## Method index
 
-| Name | Signature | Goes through your database | Returns |
+| Name | Signature | Through operation | Returns |
 |---|---|---|---|
 | `GetByKey` | `GetByKey(ctx context.Context, key string, loader Loader[T]) (*T, Outcome, error)` | Yes, on a miss | Value, how it was served, error |
 | `GetManyByKey` | `GetManyByKey(ctx context.Context, keys []string, loadMissing func(ctx context.Context, missing []string) (map[string]*T, error)) (map[string]*T, error)` | Yes, on misses | Map of found values, error |
@@ -34,11 +34,21 @@ Exact signatures, outcomes, and errors. Methods on `Cache[T]` are shown without 
 | `RegisterAliasGroup` | `RegisterAliasGroup[T any](m *Manager, name string, opts *EntityOptions) (*Cache[T], error)` | No | New alias-group cache, error |
 | `NewManager` | `NewManager(store CacheStore, opts ...ManagerOption) (*Manager, error)` | No | Manager, error |
 | `Manager.Shutdown` | `(m *Manager) Shutdown(ctx context.Context) error` | No | Error |
-| `memstore.New` | `New() smartcache.CacheStore` | No | In-memory store |
+| `WithClock` | `WithClock(c Clock) ManagerOption` | No | Option |
+| `WithRandomSource` | `WithRandomSource(r RandomSource) ManagerOption` | No | Option |
+| `AliasRef.Validate` | `(a AliasRef) Validate() error` | No | `ErrEmptyAlias` for an empty field or value |
+| `memstore.New` | `New(opts ...memstore.Option) smartcache.CacheStore` | No | In-memory store |
+| `memstore.WithClock` | `WithClock(c smartcache.Clock) memstore.Option` | No | Option |
 | `redisstore.New` | `New(conn RedisConn) smartcache.CacheStore` | No | Redis store |
 | `redisstore.ScanAll` | `ScanAll(ctx context.Context, client redis.UniversalClient, match string, fn func(keys []string) error) error` | No | Error |
 
 Callback types: `Loader[T]` and `Writer[T]` are `func(ctx context.Context) (*T, error)`. `Deleter` is `func(ctx context.Context) error`. `KeysDeleter` is `func(ctx context.Context) ([]string, error)`.
+
+Interfaces: `Clock` is `interface{ Now() time.Time }`. `RandomSource` is `interface{ Float64() float64 }`.
+
+`SystemClock` is the default `Clock` of a `Manager` and of `memstore`. It reads the wall clock. The default `RandomSource` draws from `crypto/rand`.
+
+`memstore.WithClock` panics with `ErrNilClock` when the `Clock` is nil.
 
 `GetManyByKey` meters outcomes but does not return an `Outcome`.
 
@@ -50,12 +60,12 @@ Callback types: `Loader[T]` and `Writer[T]` are `func(ctx context.Context) (*T, 
 |---|---|---|---|
 | `Hit` | `GetByKey`, `GetByAlias` | Value served from the cache | No |
 | `Loaded` | `GetByKey`, `GetByAlias` | Cache missed, loader ran, value cached | No. `ErrCacheFailed` if the cache read failed first |
-| `LoadedNotCached` | `GetByKey`, `GetByAlias` | Loader ran, but caching the value failed | `ErrCacheFailed`, or nil with `WithTolerateCacheErrors()` |
+| `LoadedNotCached` | `GetByKey`, `GetByAlias` | Loader ran, but caching the value failed | `ErrCacheFailed`, or nil with `WithTolerateCacheFailures()` |
 | `NegativeHit` | `GetByKey`, `GetByAlias` | Cached "not found" marker served | Yes, `ErrNotFound` |
 | `Written` | `PutByKey`, `Put`, `PutAliased` | Writer succeeded and value was cached | No |
-| `WrittenNotCached` | `PutByKey`, `Put`, `PutAliased` | Writer succeeded, but caching the value failed | `ErrCacheFailed`, or nil with `WithTolerateCacheErrors()` |
+| `WrittenNotCached` | `PutByKey`, `Put`, `PutAliased` | Writer succeeded, but caching the value failed | `ErrCacheFailed`, or nil with `WithTolerateCacheFailures()` |
 | `Deleted` | `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByAlias`, `DeleteByKeyPrefix` | Deleter succeeded and the cache entry was evicted | No |
-| `DeletedNotEvicted` | `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByAlias`, `DeleteByKeyPrefix` | Row deleted, but eviction failed. Entry expires at its TTL | `ErrCacheFailed`, or nil with `WithTolerateCacheErrors()` |
+| `DeletedNotEvicted` | `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByAlias`, `DeleteByKeyPrefix` | Row deleted, but eviction failed. Entry expires at its TTL | `ErrCacheFailed`, or nil with `WithTolerateCacheFailures()` |
 
 When a callback or an argument check fails, the method returns a placeholder `Outcome` with the error. The placeholder is `Loaded` for `GetByKey` and `GetByAlias`, `Written` for `Put*`, and `Deleted` for `Delete*`. `GetByAlias` returns `Hit` when called on a cache not built with `RegisterAliasGroup`. Ignore the `Outcome` in these cases.
 
@@ -71,17 +81,20 @@ All are package-level `error` values in `smartcache`, except the last row.
 | `ErrPointerType` | `Register`, `RegisterAliasGroup` (panic value) | `T` is a pointer type | No |
 | `ErrNilValue` | `GetByKey`, `GetManyByKey`, `GetByAlias`, `Put`, `PutByKey`, `PutAliased`, `Set`, `SetByKey`, `SetAliased`, `Evict`, `Delete` | A callback returned a nil value, or you passed nil. Nothing is cached | No |
 | `ErrNilStore` | `NewManager` | Store argument is nil | No |
+| `ErrNilClock` | `NewManager` (`WithClock`) | The `Clock` is nil | No |
+| `ErrNilRandomSource` | `NewManager` (`WithRandomSource`) | The `RandomSource` is nil | No |
 | `ErrEmptyName` | `Register`, `RegisterAliasGroup` | Cache name is empty | No |
 | `ErrDuplicateName` | `Register`, `RegisterAliasGroup` | Cache name is already registered on the manager | No |
-| `ErrEmptyPrefix` | `Register`, `RegisterAliasGroup` | `EntityOptions.Prefix` is set to an empty string | No |
+| `ErrEmptyNamespace` | `Register`, `RegisterAliasGroup` | `EntityOptions.Namespace` is set to an empty string | No |
 | `ErrInvalidJitterFraction` | `Register`, `RegisterAliasGroup` | Jitter fraction is outside `[0, 1)` | No |
 | `ErrNotAliasGroup` | `GetByAlias`, `PutAliased`, `SetAliased`, `EvictByAlias`, `DeleteByAlias` | Cache was not built with `RegisterAliasGroup` | No |
+| `ErrEmptyAlias` | `GetByAlias`, `PutAliased`, `SetAliased`, `EvictByAlias`, `DeleteByAlias` | `AliasRef.Field` or `AliasRef.Value` is empty | No |
 | `ErrAliasingNotSupported` | `RegisterAliasGroup` (panic value) | Manager store does not implement `AliasCacheStore` | No |
 | `ErrNotUniqueKeyed` | `Put`, `Set`, `Evict`, `Delete`, `GetByAlias` | `T` has no usable `CacheUniqueKey()`, or it returns an empty string | Only from `Put` and `GetByAlias` |
 | `ErrEmptyKeyPrefix` | `EvictByKeyPrefix`, `DeleteByKeyPrefix` | Key prefix is empty | No |
 | `ErrPrefixEvictNotSupported` | `EvictByKeyPrefix`, `DeleteByKeyPrefix` | Store cannot delete by prefix, or Redis refuses `SCAN` (`NOPERM`, or unknown command `scan`) | Only from `DeleteByKeyPrefix` |
 | `ErrWildcardKeyPrefix` | `EvictByKeyPrefix`, `DeleteByKeyPrefix` | Key prefix contains `*` | No |
-| `ErrCacheFailed` | Every method that touches the cache | Cache layer failed. Your callback succeeded and the value is valid | Yes (it is the marker) |
+| `ErrCacheFailed` | Every method that touches the cache | Cache failure. Your callback succeeded and the value is valid | Yes (it is the marker) |
 | `ErrNilCallback` | `GetByKey`, `GetManyByKey`, `GetByAlias`, `PutByKey`, `Put`, `PutAliased`, `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByAlias`, `DeleteByKeyPrefix` | A callback argument is nil. The error names the argument and the method. Checked first, before any work | No |
 | `redisstore.ErrKeyScannerRequired` | `redisstore.New` (panic value) | Connection is nil or does not implement `KeyScanner` | No |
 

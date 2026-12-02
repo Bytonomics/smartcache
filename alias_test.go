@@ -99,7 +99,7 @@ func bothModes(t *testing.T, fn func(t *testing.T, c *smartcache.Cache[aliasUser
 	}
 }
 
-func TestAlias_PutAndReadByPrimaryAndAlias(t *testing.T) {
+func TestS8_Alias_PutAndReadByPrimaryAndAlias(t *testing.T) {
 	bothModes(t, func(t *testing.T, c *smartcache.Cache[aliasUser]) {
 		ctx := context.Background()
 		if _, _, err := c.PutAliased(ctx, "5", smartcache.AliasRef{Field: "email", Value: "ada@x.com"}, writerUser(&aliasUser{ID: "5", Name: "Ada"})); err != nil {
@@ -258,7 +258,164 @@ func TestAlias_GetMany_PrimaryKeys(t *testing.T) {
 	})
 }
 
-func TestAlias_NotAliasGroup_Errors(t *testing.T) {
+// aliasCall runs one alias method of an alias-group cache with ref and returns its error. calls counts the runs of
+// the method's Callback. EvictByAlias and SetAliased take no Callback, so they never change calls.
+type aliasCall struct {
+	name string
+	run  func(ctx context.Context, c *smartcache.Cache[aliasUser], ref smartcache.AliasRef, calls *int) error
+}
+
+// aliasCalls lists the five alias methods. Each takes an AliasRef, so each must reject an empty one.
+func aliasCalls() []aliasCall {
+	return []aliasCall{
+		{name: "GetByAlias", run: callGetByAlias},
+		{name: "PutAliased", run: callPutAliased},
+		{name: "SetAliased", run: callSetAliased},
+		{name: "EvictByAlias", run: callEvictByAlias},
+		{name: "DeleteByAlias", run: callDeleteByAlias},
+	}
+}
+
+// emptyAliasShape is one zero AliasRef shape: both fields empty, an empty Field, or an empty Value.
+type emptyAliasShape struct {
+	name string
+	ref  smartcache.AliasRef
+}
+
+// emptyAliasShapes lists the three zero AliasRef shapes.
+func emptyAliasShapes() []emptyAliasShape {
+	return []emptyAliasShape{
+		{name: "both fields empty", ref: smartcache.AliasRef{}},
+		{name: "empty field", ref: smartcache.AliasRef{Field: "", Value: "ada@x.com"}},
+		{name: "empty value", ref: smartcache.AliasRef{Field: "email", Value: ""}},
+	}
+}
+
+func callGetByAlias(ctx context.Context, c *smartcache.Cache[aliasUser], ref smartcache.AliasRef, calls *int) error {
+	loader := func(context.Context) (*aliasUser, error) {
+		*calls++
+		return &aliasUser{ID: "9", Name: "Bob"}, nil
+	}
+	_, _, err := c.GetByAlias(ctx, ref, loader)
+	return err
+}
+
+func callPutAliased(ctx context.Context, c *smartcache.Cache[aliasUser], ref smartcache.AliasRef, calls *int) error {
+	writer := func(context.Context) (*aliasUser, error) {
+		*calls++
+		return &aliasUser{ID: "9", Name: "Bob"}, nil
+	}
+	_, _, err := c.PutAliased(ctx, "9", ref, writer)
+	return err
+}
+
+func callSetAliased(ctx context.Context, c *smartcache.Cache[aliasUser], ref smartcache.AliasRef, _ *int) error {
+	return c.SetAliased(ctx, "9", ref, &aliasUser{ID: "9", Name: "Bob"})
+}
+
+func callEvictByAlias(ctx context.Context, c *smartcache.Cache[aliasUser], ref smartcache.AliasRef, _ *int) error {
+	return c.EvictByAlias(ctx, ref)
+}
+
+func callDeleteByAlias(ctx context.Context, c *smartcache.Cache[aliasUser], ref smartcache.AliasRef, calls *int) error {
+	deleter := func(context.Context) error {
+		*calls++
+		return nil
+	}
+	_, err := c.DeleteByAlias(ctx, ref, deleter)
+	return err
+}
+
+// TestR19_EmptyAlias_IsRejected checks that every alias method rejects an empty alias with ErrEmptyAlias before any
+// Callback or Store work. A record seeded under a valid alias must survive each rejected call.
+func TestR19_EmptyAlias_IsRejected(t *testing.T) {
+	for _, call := range aliasCalls() {
+		for _, shape := range emptyAliasShapes() {
+			t.Run(call.name+" / "+shape.name, func(t *testing.T) {
+				c := newMemAliasCache(t, &smartcache.EntityOptions{TTL: ptr(time.Minute)})
+				seedAlias(t, c, "5", "Ada", "ada@x.com")
+				checkEmptyAliasRejected(t, c, call, shape.ref)
+			})
+		}
+	}
+}
+
+// checkEmptyAliasRejected runs call with ref and checks the argument error, the Callback count and the seeded record.
+func checkEmptyAliasRejected(t *testing.T, c *smartcache.Cache[aliasUser], call aliasCall, ref smartcache.AliasRef) {
+	t.Helper()
+	ctx := context.Background()
+	calls := 0
+	err := call.run(ctx, c, ref, &calls)
+	if !errors.Is(err, smartcache.ErrEmptyAlias) {
+		t.Errorf("%s(%+v): err = %v, want ErrEmptyAlias", call.name, ref, err)
+	}
+	if errors.Is(err, smartcache.ErrCacheFailed) {
+		t.Errorf("%s(%+v): err matches ErrCacheFailed, want an argument error", call.name, ref)
+	}
+	if calls != 0 {
+		t.Errorf("%s(%+v): Callback ran %d times, want 0", call.name, ref, calls)
+	}
+	email := smartcache.AliasRef{Field: "email", Value: "ada@x.com"}
+	if got, oc, err := c.GetByAlias(ctx, email, failLoaderUser(t)); err != nil || oc != smartcache.Hit || got.ID != "5" {
+		t.Errorf("GetByAlias(email) after %s(%+v): got %+v, outcome %v, err %v; want ID 5, Hit and nil", call.name, ref, got, oc, err)
+	}
+}
+
+// TestR19_EmptyAlias_NotHiddenByTolerateCacheFailures checks that TolerateCacheFailures does not hide ErrEmptyAlias.
+func TestR19_EmptyAlias_NotHiddenByTolerateCacheFailures(t *testing.T) {
+	for _, call := range aliasCalls() {
+		for _, shape := range emptyAliasShapes() {
+			t.Run(call.name+" / "+shape.name, func(t *testing.T) {
+				mgr, err := smartcache.NewManager(memstore.New(), smartcache.WithTolerateCacheFailures())
+				if err != nil {
+					t.Fatalf("NewManager: %v", err)
+				}
+				c, err := smartcache.RegisterAliasGroup[aliasUser](mgr, "tolerant", &smartcache.EntityOptions{TTL: ptr(time.Minute)})
+				if err != nil {
+					t.Fatalf("RegisterAliasGroup: %v", err)
+				}
+				calls := 0
+				if err := call.run(context.Background(), c, shape.ref, &calls); !errors.Is(err, smartcache.ErrEmptyAlias) {
+					t.Errorf("%s(%+v): err = %v, want ErrEmptyAlias", call.name, shape.ref, err)
+				}
+				if calls != 0 {
+					t.Errorf("%s(%+v): Callback ran %d times, want 0", call.name, shape.ref, calls)
+				}
+			})
+		}
+	}
+}
+
+// TestR19_AliasRef_Validate checks that AliasRef.Validate rejects an empty field or value with ErrEmptyAlias and
+// accepts a complete alias.
+func TestR19_AliasRef_Validate(t *testing.T) {
+	cases := []struct {
+		name    string
+		ref     smartcache.AliasRef
+		wantErr error
+	}{
+		{name: "both empty", ref: smartcache.AliasRef{}, wantErr: smartcache.ErrEmptyAlias},
+		{name: "empty field", ref: smartcache.AliasRef{Field: "", Value: "ada@x.com"}, wantErr: smartcache.ErrEmptyAlias},
+		{name: "empty value", ref: smartcache.AliasRef{Field: "email", Value: ""}, wantErr: smartcache.ErrEmptyAlias},
+		{name: "both set", ref: smartcache.AliasRef{Field: "email", Value: "ada@x.com"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.ref.Validate()
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Errorf("Validate(%+v) = %v, want nil", tc.ref, err)
+				}
+				return
+			}
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("Validate(%+v) = %v, want %v", tc.ref, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestR10_Alias_NotAliasGroup_Errors(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
@@ -282,7 +439,7 @@ func TestAlias_NotAliasGroup_Errors(t *testing.T) {
 	}
 }
 
-func TestAlias_RegisterAliasGroup_PanicsWhenStoreNotAlias(t *testing.T) {
+func TestR10_RegisterAliasGroup_PanicsWhenStoreNotAlias(t *testing.T) {
 	mgr, err := smartcache.NewManager(&countingStore{CacheStore: memstore.New()})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
@@ -297,7 +454,7 @@ func TestAlias_RegisterAliasGroup_PanicsWhenStoreNotAlias(t *testing.T) {
 	}
 }
 
-func TestAlias_RegisterAliasGroup_PanicsWhenTNotUniqueKeyed(t *testing.T) {
+func TestR10_RegisterAliasGroup_PanicsWhenTNotUniqueKeyed(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)

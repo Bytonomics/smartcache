@@ -19,6 +19,12 @@ import (
 // ptr returns a pointer to v — for building EntityOptions pointer fields.
 func ptr[T any](v T) *T { return &v }
 
+// randomFunc adapts a function to smartcache.RandomSource, so a test can fix or script the jitter draws.
+type randomFunc func() float64
+
+// Float64 returns the next value from the function.
+func (f randomFunc) Float64() float64 { return f() }
+
 // newCacheOver registers a T cache with opts on a fresh manager over store, failing the test on error.
 func newCacheOver[T any](t *testing.T, store smartcache.CacheStore, opts *smartcache.EntityOptions) *smartcache.Cache[T] {
 	t.Helper()
@@ -56,7 +62,7 @@ func newMemAliasCache(t *testing.T, opts *smartcache.EntityOptions) *smartcache.
 // sample is the test value type.
 type sample struct{ N int }
 
-// sameError reports whether got is the very error want: not a wrapper around it, and not another error with the
+// sameError reports whether got is the very error want: not an error that wraps it, and not another error with the
 // same text. errorlint forbids == on error operands, so both are compared as any, after a comparability check that
 // stops == from panicking when an error has an uncomparable dynamic type.
 func sameError(got, want error) bool {
@@ -158,8 +164,9 @@ func counterValue(t *testing.T, reader *sdkmetric.ManualReader, metricName strin
 	return 0
 }
 
-// histogramCount collects and sums the count of the float64 histogram named metricName.
-func histogramCount(t *testing.T, reader *sdkmetric.ManualReader, metricName string) uint64 {
+// collectHistogram collects the float64 histogram named metricName. It returns false when no such histogram was
+// recorded.
+func collectHistogram(t *testing.T, reader *sdkmetric.ManualReader, metricName string) (metricdata.Histogram[float64], bool) {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
 	if err := reader.Collect(context.Background(), &rm); err != nil {
@@ -174,12 +181,36 @@ func histogramCount(t *testing.T, reader *sdkmetric.ManualReader, metricName str
 			if !ok {
 				t.Fatalf("%s: not a float64 histogram", metricName)
 			}
-			var total uint64
-			for _, dp := range h.DataPoints {
-				total += dp.Count
-			}
-			return total
+			return h, true
 		}
 	}
-	return 0
+	return metricdata.Histogram[float64]{}, false
+}
+
+// histogramCount collects and sums the count of the float64 histogram named metricName (0 if absent).
+func histogramCount(t *testing.T, reader *sdkmetric.ManualReader, metricName string) uint64 {
+	t.Helper()
+	h, found := collectHistogram(t, reader, metricName)
+	if !found {
+		return 0
+	}
+	var total uint64
+	for _, dp := range h.DataPoints {
+		total += dp.Count
+	}
+	return total
+}
+
+// histogramSum collects and sums the sum of the float64 histogram named metricName (0 if absent).
+func histogramSum(t *testing.T, reader *sdkmetric.ManualReader, metricName string) float64 {
+	t.Helper()
+	h, found := collectHistogram(t, reader, metricName)
+	if !found {
+		return 0
+	}
+	var total float64
+	for _, dp := range h.DataPoints {
+		total += dp.Sum
+	}
+	return total
 }

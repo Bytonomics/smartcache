@@ -20,9 +20,9 @@ func TestNewManager_NilStore_Error(t *testing.T) {
 	}
 }
 
-// TestRegister_TTLValidation verifies Register's TTL validation, ported from the
+// TestS10_Register_TTLValidation verifies Register's TTL validation, ported from the
 // old New()'s TestNew_TTLValidation.
-func TestRegister_TTLValidation(t *testing.T) {
+func TestS10_Register_TTLValidation(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -50,8 +50,8 @@ func TestRegister_TTLValidation(t *testing.T) {
 	}
 }
 
-// TestRegister_EmptyName_Error verifies an empty registration name is rejected.
-func TestRegister_EmptyName_Error(t *testing.T) {
+// TestR8_Register_EmptyName_Error verifies an empty registration name is rejected.
+func TestR8_Register_EmptyName_Error(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -62,9 +62,9 @@ func TestRegister_EmptyName_Error(t *testing.T) {
 	}
 }
 
-// TestRegister_DuplicateName_Error verifies a second Register with the same name
+// TestS10_Register_DuplicateName_Error verifies a second Register with the same name
 // fails, and that a FAILED Register never consumes the name.
-func TestRegister_DuplicateName_Error(t *testing.T) {
+func TestS10_Register_DuplicateName_Error(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -79,9 +79,9 @@ func TestRegister_DuplicateName_Error(t *testing.T) {
 	}
 }
 
-// TestRegister_DefaultPrefixFromName verifies the registered name is used as the
-// default key prefix when EntityOptions.Prefix is nil.
-func TestRegister_DefaultPrefixFromName(t *testing.T) {
+// TestRegister_DefaultNamespaceFromName verifies the registered name is used as the
+// default Namespace when EntityOptions.Namespace is nil.
+func TestRegister_DefaultNamespaceFromName(t *testing.T) {
 	store := &captureStore{CacheStore: memstore.New()}
 	mgr, err := smartcache.NewManager(store)
 	if err != nil {
@@ -101,15 +101,15 @@ func TestRegister_DefaultPrefixFromName(t *testing.T) {
 	}
 }
 
-// TestRegister_PrefixOverride verifies EntityOptions.Prefix overrides the
-// registered name as the key prefix.
-func TestRegister_PrefixOverride(t *testing.T) {
+// TestRegister_NamespaceOverride verifies EntityOptions.Namespace overrides the
+// registered name as the Namespace.
+func TestRegister_NamespaceOverride(t *testing.T) {
 	store := &captureStore{CacheStore: memstore.New()}
 	mgr, err := smartcache.NewManager(store)
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
-	c, err := smartcache.Register[sample](mgr, "user", &smartcache.EntityOptions{TTL: ptr(time.Minute), Prefix: ptr("custom")})
+	c, err := smartcache.Register[sample](mgr, "user", &smartcache.EntityOptions{TTL: ptr(time.Minute), Namespace: ptr("custom")})
 	if err != nil {
 		t.Fatalf("Register failed: %v", err)
 	}
@@ -123,16 +123,16 @@ func TestRegister_PrefixOverride(t *testing.T) {
 	}
 }
 
-// TestRegister_EmptyPrefix_Error verifies Register rejects an explicitly empty
-// EntityOptions.Prefix rather than silently namespacing keys under no prefix.
-func TestRegister_EmptyPrefix_Error(t *testing.T) {
+// TestR8_Register_EmptyNamespace_Error verifies Register rejects an explicitly empty
+// EntityOptions.Namespace rather than silently namespacing keys under no Namespace.
+func TestR8_Register_EmptyNamespace_Error(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
-	_, err = smartcache.Register[sample](mgr, "user", &smartcache.EntityOptions{TTL: ptr(time.Minute), Prefix: ptr("")})
-	if !errors.Is(err, smartcache.ErrEmptyPrefix) {
-		t.Errorf("Register with empty Prefix: got %v, want smartcache.ErrEmptyPrefix", err)
+	_, err = smartcache.Register[sample](mgr, "user", &smartcache.EntityOptions{TTL: ptr(time.Minute), Namespace: ptr("")})
+	if !errors.Is(err, smartcache.ErrEmptyNamespace) {
+		t.Errorf("Register with empty Namespace: got %v, want smartcache.ErrEmptyNamespace", err)
 	}
 }
 
@@ -172,8 +172,8 @@ func TestRegister_InheritVsOverride(t *testing.T) {
 	}
 }
 
-// TestRegister_InvalidJitterFraction verifies out-of-range jitter fractions are rejected.
-func TestRegister_InvalidJitterFraction(t *testing.T) {
+// TestR5_Register_InvalidJitterFraction verifies out-of-range jitter fractions are rejected.
+func TestR5_Register_InvalidJitterFraction(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -195,9 +195,9 @@ func TestRegister_InvalidJitterFraction(t *testing.T) {
 	}
 }
 
-// TestManager_Shutdown_NoOTLP_NoOp verifies Shutdown is a no-op when WithOTLP
+// TestS12_Manager_Shutdown_NoOTLP_NoOp verifies Shutdown is a no-op when WithOTLP
 // was never configured.
-func TestManager_Shutdown_NoOTLP_NoOp(t *testing.T) {
+func TestS12_Manager_Shutdown_NoOTLP_NoOp(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -207,9 +207,63 @@ func TestManager_Shutdown_NoOTLP_NoOp(t *testing.T) {
 	}
 }
 
+// TestR8_Register_FailedRegisterKeepsName verifies that a failed Register does not use up its cache name: the same
+// name registers once the input is valid, and the name is taken from then on.
+func TestR8_Register_FailedRegisterKeepsName(t *testing.T) {
+	tests := []struct {
+		name    string
+		opts    *smartcache.EntityOptions
+		wantErr error
+	}{
+		{name: "invalid TTL", opts: &smartcache.EntityOptions{TTL: ptr(time.Duration(0))}, wantErr: smartcache.ErrInvalidTTL},
+		{name: "empty Namespace", opts: &smartcache.EntityOptions{TTL: ptr(time.Minute), Namespace: ptr("")}, wantErr: smartcache.ErrEmptyNamespace},
+		{name: "invalid JitterFraction", opts: &smartcache.EntityOptions{TTL: ptr(time.Minute), JitterFraction: ptr(1.0)}, wantErr: smartcache.ErrInvalidJitterFraction},
+	}
+	for i := range tests {
+		tc := &tests[i]
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, err := smartcache.NewManager(memstore.New())
+			if err != nil {
+				t.Fatalf("NewManager failed: %v", err)
+			}
+			if _, err := smartcache.Register[sample](mgr, "retry", tc.opts); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Register with %s: got %v, want %v", tc.name, err, tc.wantErr)
+			}
+			if _, err := smartcache.Register[sample](mgr, "retry", &smartcache.EntityOptions{TTL: ptr(time.Minute)}); err != nil {
+				t.Fatalf("Register after a failed Register: %v", err)
+			}
+			if _, err := smartcache.Register[sample](mgr, "retry", &smartcache.EntityOptions{TTL: ptr(time.Minute)}); !errors.Is(err, smartcache.ErrDuplicateName) {
+				t.Errorf("second Register after a success: got %v, want ErrDuplicateName", err)
+			}
+		})
+	}
+}
+
+// TestR16_WithClock_NilIsRejected verifies that WithClock rejects a nil Clock with ErrNilClock and accepts a
+// real one.
+func TestR16_WithClock_NilIsRejected(t *testing.T) {
+	tests := []struct {
+		name    string
+		clock   smartcache.Clock
+		wantErr error
+	}{
+		{name: "nil Clock returns ErrNilClock", clock: nil, wantErr: smartcache.ErrNilClock},
+		{name: "non-nil Clock is accepted", clock: &steppingClock{now: time.Unix(0, 0), step: time.Second}},
+	}
+	for i := range tests {
+		tc := &tests[i]
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := smartcache.NewManager(memstore.New(), smartcache.WithClock(tc.clock))
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("NewManager error = %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 // upperCaseCodec is a trivial non-JSON Codec for testing Codec overrides: it
 // marshals a *sample by encoding its N field as a decimal string, uppercased
-// (there are no letters in a plain integer, but the wrapper markers prove
+// (there are no letters in a plain integer, but the "N=" prefix proves
 // this codec — not the default JSON one — actually ran).
 type upperCaseCodec struct{ calls int }
 

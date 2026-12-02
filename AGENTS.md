@@ -35,6 +35,13 @@ Rules for every file under `skills/`:
 - Use relative links only between files inside the skill folder. Use absolute GitHub URLs for everything else, because the skill is copied into other projects.
 - Check that every link, file name and identifier you wrote exists.
 
+## The vocabulary
+
+`GLOSSARY.md` is the vocabulary of this library.
+Use its terms in code, docs, comments and the skill.
+Change a term only through `GLOSSARY.md`.
+Rename every identifier of that term in the same change.
+
 ## Build and test
 
 Use the Makefile targets. Run `make help` for the full list.

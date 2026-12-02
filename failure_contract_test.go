@@ -86,8 +86,8 @@ type faultAliasStore struct {
 }
 
 // AliasGroup wraps the inner ops so their failures follow this store's error fields.
-func (s faultAliasStore) AliasGroup(ns string, mode smartcache.AliasMode) smartcache.AliasOps {
-	return faultAliasOps{AliasOps: s.AliasCacheStore.AliasGroup(ns, mode), getErr: s.getErr, putErr: s.putErr, evictErr: s.evictErr}
+func (s faultAliasStore) AliasGroup(namespace string, mode smartcache.AliasMode) smartcache.AliasOps {
+	return faultAliasOps{AliasOps: s.AliasCacheStore.AliasGroup(namespace, mode), getErr: s.getErr, putErr: s.putErr, evictErr: s.evictErr}
 }
 
 // faultAliasOps fails the alias read, write, and evict operations with the configured errors.
@@ -142,7 +142,7 @@ func (o faultAliasOps) EvictByAlias(ctx context.Context, ref smartcache.AliasRef
 // with errors.Is, no target in not may match, and text, when set, must appear in the message.
 type errContract struct {
 	nilErr bool
-	// same is the exact error the callback returned: the very same value, not a wrapper and not a copy.
+	// same is the exact error the callback returned: the very same value, not an error that wraps it and not a copy.
 	same error
 	is   []error
 	not  []error
@@ -163,12 +163,12 @@ func checkErr(t *testing.T, err error, want *errContract) {
 		return
 	}
 	if want.same != nil {
-		// Identity, not just a matching chain: a wrapper that keeps the text must fail.
+		// Identity, not just a matching chain: an error that wraps the callback's error and keeps its text must fail.
 		if !sameError(err, want.same) {
 			t.Errorf("error %q is not the callback's error %q", err, want.same)
 		}
 		if errors.Is(err, smartcache.ErrCacheFailed) {
-			t.Errorf("error %q must not match ErrCacheFailed: the database answer is returned alone", err)
+			t.Errorf("error %q must not match ErrCacheFailed: the source of truth answer is returned alone", err)
 		}
 		return
 	}
@@ -237,13 +237,13 @@ func fcAlias(t *testing.T, store smartcache.AliasCacheStore, codec smartcache.Co
 	return c
 }
 
-// TestGetByKey_CacheFailureContract verifies that a cache-layer failure never stops the loader, is returned
+// TestS7_GetByKey_CacheFailureContract verifies that a cache-layer failure never stops the loader, is returned
 // with ErrCacheFailed and the real cause, and that a loader error is returned unchanged.
-func TestGetByKey_CacheFailureContract(t *testing.T) {
+func TestS7_GetByKey_CacheFailureContract(t *testing.T) {
 	cause := errors.New("forced cache failure")
 	cbErr := errors.New("forced loader failure")
 	wrappedNotFound := fmt.Errorf("repo: %w", smartcache.ErrNotFound)
-	wrappedDB := fmt.Errorf("repo: %w", cbErr)
+	wrappedCbErr := fmt.Errorf("repo: %w", cbErr)
 	tests := []struct {
 		name        string
 		store       smartcache.CacheStore
@@ -274,15 +274,15 @@ func TestGetByKey_CacheFailureContract(t *testing.T) {
 		{name: "loader error wins over a failed read", store: faultStore{CacheStore: memstore.New(), getErr: cause}, cb: cbErr,
 			wantOutcome: smartcache.Loaded, wantRuns: 1,
 			wantErr: errContract{is: []error{cbErr}, not: []error{smartcache.ErrCacheFailed}}},
-		{name: "not found: the database answer wins over a failed negative write", store: faultStore{CacheStore: memstore.New(), setErr: cause}, negTTL: true, missing: true,
+		{name: "not found: the source of truth answer wins over a failed negative write", store: faultStore{CacheStore: memstore.New(), setErr: cause}, negTTL: true, missing: true,
 			wantOutcome: smartcache.Loaded, wantRuns: 1,
 			wantErr: errContract{same: smartcache.ErrNotFound, not: []error{smartcache.ErrCacheFailed}}},
 		{name: "wrapped not found is returned unchanged with a failed negative write", store: faultStore{CacheStore: memstore.New(), setErr: cause}, negTTL: true, cb: wrappedNotFound,
 			wantOutcome: smartcache.Loaded, wantRuns: 1,
 			wantErr: errContract{same: wrappedNotFound, not: []error{smartcache.ErrCacheFailed}}},
-		{name: "wrapped database error is returned unchanged with a failed read", store: faultStore{CacheStore: memstore.New(), getErr: cause}, cb: wrappedDB,
+		{name: "wrapped Callback error is returned unchanged with a failed read", store: faultStore{CacheStore: memstore.New(), getErr: cause}, cb: wrappedCbErr,
 			wantOutcome: smartcache.Loaded, wantRuns: 1,
-			wantErr: errContract{same: wrappedDB, not: []error{smartcache.ErrCacheFailed}}},
+			wantErr: errContract{same: wrappedCbErr, not: []error{smartcache.ErrCacheFailed}}},
 		{name: "success", store: memstore.New(), wantOutcome: smartcache.Loaded, wantValue: true, wantRuns: 1,
 			wantErr: errContract{nilErr: true}},
 	}
@@ -374,7 +374,7 @@ func TestGetByAlias_CacheFailureContract(t *testing.T) {
 }
 
 // TestGetManyByKey_CacheFailureContract verifies that a failed read, decode, or populate still returns the
-// loaded map together with the joined cache error, and that a loadMissing error returns no map.
+// loaded map together with the joined cache failure, and that a loadMissing error returns no map.
 func TestGetManyByKey_CacheFailureContract(t *testing.T) {
 	cause := errors.New("forced cache failure")
 	cbErr := errors.New("forced loader failure")
@@ -446,9 +446,9 @@ func fcBatch(t *testing.T) smartcache.BatchCacheStore {
 	return bs
 }
 
-// TestPutByKey_CacheFailureContract verifies that the writer always runs, and that a cache failure returns the
+// TestS7_PutByKey_CacheFailureContract verifies that the writer always runs, and that a cache failure returns the
 // written value with WrittenNotCached and ErrCacheFailed, while a writer error is returned unchanged.
-func TestPutByKey_CacheFailureContract(t *testing.T) {
+func TestS7_PutByKey_CacheFailureContract(t *testing.T) {
 	cause := errors.New("forced cache failure")
 	cbErr := errors.New("forced writer failure")
 	tests := []struct {
@@ -556,7 +556,7 @@ func TestPut_CacheFailureContract(t *testing.T) {
 	}
 }
 
-// TestPutAliased_CacheFailureContract verifies the alias-group database-first write contract.
+// TestPutAliased_CacheFailureContract verifies the alias-group source-of-truth-first write contract.
 func TestPutAliased_CacheFailureContract(t *testing.T) {
 	cause := errors.New("forced alias cache failure")
 	cbErr := errors.New("forced writer failure")
@@ -787,10 +787,10 @@ func (cb cbSpec) keysDeleter() smartcache.KeysDeleter {
 	return delKeysDeleter(cb.runs, []string{"app-1::u1"}, cb.err)
 }
 
-// TestDelete_CacheFailureContract verifies the delete family. The deleter always runs after argument checks, a
+// TestS7_Delete_CacheFailureContract verifies the delete family. The deleter always runs after argument checks, a
 // deleter error is returned unchanged with the cache untouched, and an eviction failure returns
 // DeletedNotEvicted with ErrCacheFailed and the cause.
-func TestDelete_CacheFailureContract(t *testing.T) {
+func TestS7_Delete_CacheFailureContract(t *testing.T) {
 	cause := errors.New("forced cache failure")
 	cbErr := errors.New("forced deleter failure")
 	errPrefix := errors.New("forced prefix failure")

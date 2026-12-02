@@ -57,7 +57,7 @@ func scanNode(ctx context.Context, s nodeScanner, addr, match string, fn func(ke
 // ScanAll is the cluster-aware SCAN loop behind KeyScanner for a go-redis client. A
 // *redis.ClusterClient is scanned on every master node; any other client is scanned once.
 // fn is never called concurrently, and the first error it returns stops the scan on every node.
-// Wrappers call ScanAll with their own prefixed pattern and strip their prefix inside fn.
+// A KeyScanner that embeds the client calls ScanAll with its own prefixed pattern and strips that prefix inside fn.
 func ScanAll(ctx context.Context, client redis.UniversalClient, match string, fn func(keys []string) error) error {
 	var (
 		mu       sync.Mutex

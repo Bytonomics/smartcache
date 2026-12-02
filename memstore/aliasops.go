@@ -12,9 +12,9 @@ import (
 // memAliasOps is memstore's single, mode-agnostic AliasOps. Members are a field->aliasValue HASH;
 // reads validate the alias against that HASH (parity with the redisstore Sharded read-repair).
 type memAliasOps struct {
-	s       *store
-	ns      string
-	sharded bool
+	s         *store
+	namespace string
+	sharded   bool
 }
 
 var (
@@ -22,17 +22,21 @@ var (
 	_ smartcache.PrefixAliasOps = (*memAliasOps)(nil)
 )
 
-func (o *memAliasOps) valueKey(pk string) string   { return keyspace.ValueKey(o.ns, pk, o.sharded) }
-func (o *memAliasOps) membersKey(pk string) string { return keyspace.MembersKey(o.ns, pk, o.sharded) }
+func (o *memAliasOps) valueKey(pk string) string {
+	return keyspace.ValueKey(o.namespace, pk, o.sharded)
+}
+func (o *memAliasOps) membersKey(pk string) string {
+	return keyspace.MembersKey(o.namespace, pk, o.sharded)
+}
 func (o *memAliasOps) pointerKey(field, value string) string {
-	return keyspace.PointerKey(o.ns, field, value, o.sharded)
+	return keyspace.PointerKey(o.namespace, field, value, o.sharded)
 }
 
 func (o *memAliasOps) GetValue(ctx context.Context, primary string) ([]byte, error) {
 	o.s.mu.RLock()
 	defer o.s.mu.RUnlock()
 	e, ok := o.s.data[o.valueKey(primary)]
-	if !ok || aliasExpired(e.expiresAt) {
+	if !ok || o.s.expired(e.expiresAt) {
 		return nil, smartcache.ErrStoreMiss
 	}
 	return cloneBytes(e.val), nil
@@ -47,6 +51,9 @@ func (o *memAliasOps) SetValue(ctx context.Context, primary string, val []byte, 
 }
 
 func (o *memAliasOps) SetByAlias(ctx context.Context, primary string, ref smartcache.AliasRef, val []byte, ttl time.Duration) error {
+	if err := ref.Validate(); err != nil {
+		return err
+	}
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
 	o.writeValueLocked(primary, val, ttl)
@@ -66,7 +73,7 @@ func (o *memAliasOps) SetByAlias(ctx context.Context, primary string, ref smartc
 			}
 		}
 	}
-	o.s.data[pkey] = entry{val: []byte(primary), expiresAt: expAt(ttl)}
+	o.s.data[pkey] = entry{val: []byte(primary), expiresAt: o.s.expAt(ttl)}
 	if mh == nil {
 		mh = &membersHash{fields: make(map[string]string)}
 		o.s.members[mkey] = mh
@@ -77,19 +84,22 @@ func (o *memAliasOps) SetByAlias(ctx context.Context, primary string, ref smartc
 }
 
 func (o *memAliasOps) GetByAlias(ctx context.Context, ref smartcache.AliasRef) ([]byte, error) {
+	if err := ref.Validate(); err != nil {
+		return nil, err
+	}
 	o.s.mu.RLock()
 	defer o.s.mu.RUnlock()
 	pe, ok := o.s.data[o.pointerKey(ref.Field, ref.Value)]
-	if !ok || aliasExpired(pe.expiresAt) {
+	if !ok || o.s.expired(pe.expiresAt) {
 		return nil, smartcache.ErrStoreMiss
 	}
 	pk := string(pe.val)
 	mh := o.s.members[o.membersKey(pk)]
-	if mh == nil || aliasExpired(mh.expiresAt) || mh.fields[ref.Field] != ref.Value { // validate-on-read
+	if mh == nil || o.s.expired(mh.expiresAt) || mh.fields[ref.Field] != ref.Value { // validate-on-read
 		return nil, smartcache.ErrStoreMiss
 	}
 	e, ok := o.s.data[o.valueKey(pk)]
-	if !ok || aliasExpired(e.expiresAt) {
+	if !ok || o.s.expired(e.expiresAt) {
 		return nil, smartcache.ErrStoreMiss
 	}
 	return cloneBytes(e.val), nil
@@ -112,12 +122,12 @@ func (o *memAliasOps) EvictByPrimaryPrefix(ctx context.Context, primaryPrefix st
 	// Collect the matching primaries first, then evict, so no map is mutated while it is ranged.
 	primaries := make(map[string]struct{})
 	for k := range o.s.data {
-		if pk, ok := keyspace.PrimaryFromValueKey(o.ns, k, o.sharded); ok && strings.HasPrefix(pk, primaryPrefix) {
+		if pk, ok := keyspace.PrimaryFromValueKey(o.namespace, k, o.sharded); ok && strings.HasPrefix(pk, primaryPrefix) {
 			primaries[pk] = struct{}{}
 		}
 	}
 	for mk := range o.s.members {
-		if pk, ok := keyspace.PrimaryFromMembersKey(o.ns, mk, o.sharded); ok && strings.HasPrefix(pk, primaryPrefix) {
+		if pk, ok := keyspace.PrimaryFromMembersKey(o.namespace, mk, o.sharded); ok && strings.HasPrefix(pk, primaryPrefix) {
 			primaries[pk] = struct{}{}
 		}
 	}
@@ -128,6 +138,9 @@ func (o *memAliasOps) EvictByPrimaryPrefix(ctx context.Context, primaryPrefix st
 }
 
 func (o *memAliasOps) EvictByAlias(ctx context.Context, ref smartcache.AliasRef) error {
+	if err := ref.Validate(); err != nil {
+		return err
+	}
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
 	pe, ok := o.s.data[o.pointerKey(ref.Field, ref.Value)]
@@ -139,7 +152,7 @@ func (o *memAliasOps) EvictByAlias(ctx context.Context, ref smartcache.AliasRef)
 }
 
 func (o *memAliasOps) writeValueLocked(primary string, val []byte, ttl time.Duration) {
-	o.s.data[o.valueKey(primary)] = entry{val: cloneBytes(val), expiresAt: expAt(ttl)}
+	o.s.data[o.valueKey(primary)] = entry{val: cloneBytes(val), expiresAt: o.s.expAt(ttl)}
 }
 
 func (o *memAliasOps) refreshGroupLocked(primary string, ttl time.Duration) {
@@ -147,7 +160,7 @@ func (o *memAliasOps) refreshGroupLocked(primary string, ttl time.Duration) {
 	if mh == nil {
 		return
 	}
-	exp := expAt(ttl)
+	exp := o.s.expAt(ttl)
 	mh.expiresAt = exp
 	for field, value := range mh.fields {
 		pkey := o.pointerKey(field, value)
@@ -169,20 +182,22 @@ func (o *memAliasOps) evictLocked(primary string) {
 	delete(o.s.members, mkey)
 }
 
-func expAt(ttl time.Duration) time.Time {
+// expAt returns the expiry for a write with ttl: now plus ttl by the store's clock, or the zero time (no
+// expiry) when ttl <= 0.
+func (s *store) expAt(ttl time.Duration) time.Time {
 	if ttl > 0 {
-		return time.Now().Add(ttl)
+		return s.clock.Now().Add(ttl)
 	}
 	return time.Time{}
+}
+
+// expired reports whether a non-zero expiry is in the past by the store's clock. A zero expiry never expires.
+func (s *store) expired(t time.Time) bool {
+	return !t.IsZero() && s.clock.Now().After(t)
 }
 
 func cloneBytes(b []byte) []byte {
 	cp := make([]byte, len(b))
 	copy(cp, b)
 	return cp
-}
-
-// aliasExpired reports whether a non-zero expiry is in the past (mirrors memstore.Get's inline check).
-func aliasExpired(t time.Time) bool {
-	return !t.IsZero() && time.Now().After(t)
 }

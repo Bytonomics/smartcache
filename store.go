@@ -6,7 +6,7 @@ import (
 )
 
 // CacheStore is the backend abstraction Cache[T] depends on: a byte key-value
-// cache store — never the application's own database. Cache[T] owns all
+// cache store — never the application's own source of truth. Cache[T] owns all
 // (de)serialization, so CacheStore never sees the cached type T. Swapping the
 // backend (Redis, in-memory, anything) means providing a different CacheStore
 // implementation; the Cache[T] API is unchanged.

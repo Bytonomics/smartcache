@@ -5,12 +5,13 @@ One record, several lookup keys (id, email). `T` implements `CacheUniqueKey() st
 ```go
 users, _ := smartcache.RegisterAliasGroup[User](mgr, "user", &smartcache.EntityOptions{TTL: &ttl})
 email := smartcache.AliasRef{Field: "email", Value: "a@x.io"}
-u, _, err := users.GetByAlias(ctx, email, loadByEmail) // read through
-users.PutAliased(ctx, u.ID, email, writer)             // database, then cache
-users.DeleteByAlias(ctx, email, deleter)               // database, then evict
+u, _, err := users.GetByAlias(ctx, email, loadByEmail)
+users.PutAliased(ctx, u.ID, email, writer)
+users.DeleteByAlias(ctx, email, deleter)
 ```
 
 - Also `SetAliased`, `EvictByAlias`. A `Register` cache returns `ErrNotAliasGroup`.
+- An empty `Field` or `Value` returns `ErrEmptyAlias`.
 - `AliasColocated` (default): one Redis slot per record, atomic, hot-slot risk.
 - `AliasSharded`: no hot slot, weaker cross-key atomicity.
 

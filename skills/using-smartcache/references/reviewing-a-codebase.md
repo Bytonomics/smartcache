@@ -3,7 +3,7 @@
 List each `Register` and call site. Check:
 
 - `err` returned without the `ErrCacheFailed` check, or retried.
-- Eviction before the database write, or missing on a write path.
+- Eviction before the write, or missing on a write path.
 - No TTL; a loader returning `(nil, nil)`.
 - An alias type without `CacheUniqueKey`.
 - `memstore` in production (unread expired entries stay); prefix eviction without SCAN rights.

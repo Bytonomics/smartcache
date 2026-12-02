@@ -33,8 +33,12 @@ type shutdownFlusher interface {
 type Manager struct {
 	store    CacheStore
 	defaults managerDefaults
-	// tolerateCacheErrors is set by WithTolerateCacheErrors and copied into every cache Register builds.
-	tolerateCacheErrors bool
+	// tolerateCacheFailures is set by WithTolerateCacheFailures and copied into every cache Register builds.
+	tolerateCacheFailures bool
+	// clock and random are copied into every cache Register builds. The caches time loader calls with clock
+	// and draw TTL jitter from random.
+	clock  Clock
+	random RandomSource
 
 	mu       sync.Mutex
 	registry map[string]struct{}
@@ -58,6 +62,8 @@ func NewManager(store CacheStore, opts ...ManagerOption) (*Manager, error) {
 		store:    store,
 		defaults: managerDefaults{jitterFraction: defaultJitterFraction},
 		registry: make(map[string]struct{}),
+		clock:    SystemClock{},
+		random:   cryptoRandom{},
 	}
 	for _, opt := range opts {
 		if err := opt(m); err != nil {
@@ -101,11 +107,35 @@ func WithDefaultCodec(c Codec) ManagerOption {
 	return func(m *Manager) error { m.defaults.codec = c; return nil }
 }
 
-// WithTolerateCacheErrors tolerates cache-layer failures for every cache on the manager: a call returns nil for
+// WithTolerateCacheFailures tolerates cache-layer failures for every cache on the manager: a call returns nil for
 // them, and its result and Outcome are unchanged. Without this option, a cache-layer failure is returned as
-// ErrCacheFailed wrapping the cause. Database-layer failures and argument errors are returned either way.
-func WithTolerateCacheErrors() ManagerOption {
-	return func(m *Manager) error { m.tolerateCacheErrors = true; return nil }
+// ErrCacheFailed wrapping the cause. Source-of-truth failures and argument errors are returned either way.
+func WithTolerateCacheFailures() ManagerOption {
+	return func(m *Manager) error { m.tolerateCacheFailures = true; return nil }
+}
+
+// WithClock sets the Clock that every cache on the manager uses to time loader calls. It returns ErrNilClock
+// when c is nil.
+func WithClock(c Clock) ManagerOption {
+	return func(m *Manager) error {
+		if c == nil {
+			return ErrNilClock
+		}
+		m.clock = c
+		return nil
+	}
+}
+
+// WithRandomSource sets the RandomSource that every cache on the manager draws TTL jitter from. It returns
+// ErrNilRandomSource when r is nil.
+func WithRandomSource(r RandomSource) ManagerOption {
+	return func(m *Manager) error {
+		if r == nil {
+			return ErrNilRandomSource
+		}
+		m.random = r
+		return nil
+	}
 }
 
 // WithOTLP enables OpenTelemetry OTLP metric export. It returns an error if the
@@ -125,7 +155,8 @@ func WithOTLP(cfg OTLPConfig, opts ...OTLPOption) ManagerOption {
 // EntityOptions overrides manager defaults for one registered cache. Every field
 // is an optional pointer: nil inherits the manager default, non-nil overrides it.
 type EntityOptions struct {
-	Prefix              *string
+	// Namespace namespaces the keys the cache stores. Nil means the default Namespace, which is the cache name.
+	Namespace           *string
 	TTL                 *time.Duration
 	AllowInfinite       *bool
 	JitterFraction      *float64
@@ -136,8 +167,8 @@ type EntityOptions struct {
 }
 
 // Register creates a Cache[T] on m under name (required, unique; it doubles as
-// the metric name and the default key prefix). It panics with ErrPointerType if
-// T is a pointer type. It returns ErrEmptyName, ErrEmptyPrefix, ErrDuplicateName,
+// the metric name and the default Namespace). It panics with ErrPointerType if
+// T is a pointer type. It returns ErrEmptyName, ErrEmptyNamespace, ErrDuplicateName,
 // ErrInvalidTTL, or ErrInvalidJitterFraction on invalid input. A failed Register
 // never consumes the name.
 func Register[T any](m *Manager, name string, opts *EntityOptions) (*Cache[T], error) {
@@ -157,12 +188,12 @@ func Register[T any](m *Manager, name string, opts *EntityOptions) (*Cache[T], e
 		return nil, fmt.Errorf("%q: %w", name, ErrDuplicateName)
 	}
 
-	prefix := name
-	if opts.Prefix != nil {
-		prefix = *opts.Prefix
+	namespace := name
+	if opts.Namespace != nil {
+		namespace = *opts.Namespace
 	}
-	if prefix == "" {
-		return nil, ErrEmptyPrefix
+	if namespace == "" {
+		return nil, ErrEmptyNamespace
 	}
 	ttl := m.defaults.ttl
 	if opts.TTL != nil {
@@ -229,18 +260,20 @@ func Register[T any](m *Manager, name string, opts *EntityOptions) (*Cache[T], e
 		batch:       batch,
 		prefixStore: prefixStore,
 		opts: Options{
-			Prefix:              prefix,
-			TTL:                 ttl,
-			AllowInfinite:       allowInfinite,
-			NegativeTTL:         negativeTTL,
-			Codec:               codec,
-			DisableSingleflight: disableSF,
-			TolerateCacheErrors: m.tolerateCacheErrors,
+			Namespace:             namespace,
+			TTL:                   ttl,
+			AllowInfinite:         allowInfinite,
+			NegativeTTL:           negativeTTL,
+			Codec:                 codec,
+			DisableSingleflight:   disableSF,
+			TolerateCacheFailures: m.tolerateCacheFailures,
 		},
 		codec:          codec,
 		group:          group,
 		jitterFraction: jitter,
 		metrics:        cm,
+		clock:          m.clock,
+		random:         m.random,
 	}
 	m.registry[name] = struct{}{}
 	return c, nil

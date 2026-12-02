@@ -10,20 +10,20 @@ import (
 )
 
 // TestSharedKeyspace_ReaderFindsWriterEntry checks which cache pairs read each other's entries. Two caches share a
-// storage key when they share a prefix, when one cache's key contains "::" and builds the other's key, or when two
+// storage key when they share a Namespace, when one cache's key contains "::" and builds the other's key, or when two
 // managers over one store register one name.
 func TestSharedKeyspace_ReaderFindsWriterEntry(t *testing.T) {
 	tests := []struct {
 		name                string
 		leftName, rightName string
-		leftPrefix          *string
-		rightPrefix         *string
+		leftNamespace       *string
+		rightNamespace      *string
 		twoManagers         bool
 		writeKey, readKey   string
 		wantHit             bool
 	}{
-		{name: "same prefix", leftName: "left", rightName: "right", leftPrefix: ptr("shared"), rightPrefix: ptr("shared"), writeKey: "1", readKey: "1", wantHit: true},
-		{name: "different prefixes", leftName: "left", rightName: "right", leftPrefix: ptr("l"), rightPrefix: ptr("r"), writeKey: "1", readKey: "1"},
+		{name: "same namespace", leftName: "left", rightName: "right", leftNamespace: ptr("shared"), rightNamespace: ptr("shared"), writeKey: "1", readKey: "1", wantHit: true},
+		{name: "different namespaces", leftName: "left", rightName: "right", leftNamespace: ptr("l"), rightNamespace: ptr("r"), writeKey: "1", readKey: "1"},
 		{name: "key b::1 of a equals key 1 of a::b", leftName: "a", rightName: "a::b", writeKey: "b::1", readKey: "1", wantHit: true},
 		{name: "same name on two managers", leftName: "shared-users", rightName: "shared-users", twoManagers: true, writeKey: "u1", readKey: "u1", wantHit: true},
 	}
@@ -36,8 +36,8 @@ func TestSharedKeyspace_ReaderFindsWriterEntry(t *testing.T) {
 			if tc.twoManagers {
 				rightMgr = newSharedManager(t, store)
 			}
-			writer := registerSharedCache(t, leftMgr, tc.leftName, tc.leftPrefix)
-			reader := registerSharedCache(t, rightMgr, tc.rightName, tc.rightPrefix)
+			writer := registerSharedCache(t, leftMgr, tc.leftName, tc.leftNamespace)
+			reader := registerSharedCache(t, rightMgr, tc.rightName, tc.rightNamespace)
 			if err := writer.SetByKey(ctx, tc.writeKey, &aliasUser{ID: tc.writeKey, Name: "written"}); err != nil {
 				t.Fatalf("SetByKey: %v", err)
 			}
@@ -98,10 +98,10 @@ func newSharedManager(t *testing.T, store smartcache.CacheStore) *smartcache.Man
 	return mgr
 }
 
-// registerSharedCache registers an aliasUser cache with a one-minute TTL. A nil prefix keeps the default.
-func registerSharedCache(t *testing.T, mgr *smartcache.Manager, name string, prefix *string) *smartcache.Cache[aliasUser] {
+// registerSharedCache registers an aliasUser cache with a one-minute TTL. A nil namespace keeps the default.
+func registerSharedCache(t *testing.T, mgr *smartcache.Manager, name string, namespace *string) *smartcache.Cache[aliasUser] {
 	t.Helper()
-	c, err := smartcache.Register[aliasUser](mgr, name, &smartcache.EntityOptions{TTL: ptr(time.Minute), Prefix: prefix})
+	c, err := smartcache.Register[aliasUser](mgr, name, &smartcache.EntityOptions{TTL: ptr(time.Minute), Namespace: namespace})
 	if err != nil {
 		t.Fatalf("Register %q: %v", name, err)
 	}

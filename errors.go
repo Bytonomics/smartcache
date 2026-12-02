@@ -37,18 +37,24 @@ var (
 	// ErrNilStore is returned by NewManager when the CacheStore is nil.
 	ErrNilStore = errors.New("smartcache: store must not be nil")
 
+	// ErrNilClock is returned by WithClock when the Clock is nil.
+	ErrNilClock = errors.New("smartcache: clock must not be nil")
+
+	// ErrNilRandomSource is returned by WithRandomSource when the RandomSource is nil.
+	ErrNilRandomSource = errors.New("smartcache: random source must not be nil")
+
 	// ErrEmptyName is returned by Register when the cache name is empty. The name
-	// is required: it is both the metric name and the default key prefix.
+	// is required: it is both the metric name and the default Namespace.
 	ErrEmptyName = errors.New("smartcache: cache name must not be empty")
 
 	// ErrDuplicateName is returned by Register when a cache name is already
 	// registered on the manager. Each registered cache must have a unique name.
 	ErrDuplicateName = errors.New("smartcache: cache name already registered")
 
-	// ErrEmptyPrefix is returned by Register when EntityOptions.Prefix is explicitly
-	// set to an empty string. Prefix namespaces every key this cache stores; an empty
-	// prefix would collide with any other cache that also opts out of namespacing.
-	ErrEmptyPrefix = errors.New("smartcache: prefix must not be empty")
+	// ErrEmptyNamespace is returned by Register when EntityOptions.Namespace is explicitly
+	// set to an empty string. Namespace namespaces every key this cache stores; an empty
+	// namespace would collide with any other cache that also opts out of namespacing.
+	ErrEmptyNamespace = errors.New("smartcache: namespace must not be empty")
 
 	// ErrInvalidJitterFraction is returned by Register when the resolved jitter
 	// fraction is outside [0, 1). Zero disables jitter.
@@ -58,6 +64,11 @@ var (
 	// SetAliased, EvictByAlias) is called on a cache that was not created with
 	// RegisterAliasGroup.
 	ErrNotAliasGroup = errors.New("smartcache: cache is not an alias group")
+
+	// ErrEmptyAlias is returned by GetByAlias, PutAliased, SetAliased, EvictByAlias and DeleteByAlias when
+	// AliasRef.Field or AliasRef.Value is empty. It is an argument error: it is returned bare before any
+	// Callback or Store work, it never matches ErrCacheFailed, and TolerateCacheFailures does not hide it.
+	ErrEmptyAlias = errors.New("smartcache: alias field and value must not be empty")
 
 	// ErrAliasingNotSupported is used in the RegisterAliasGroup panic when the manager's
 	// store does not implement AliasCacheStore.
@@ -81,9 +92,9 @@ var (
 	ErrWildcardKeyPrefix = errors.New("smartcache: key prefix must not contain the wildcard '*'")
 
 	// ErrCacheFailed marks a failure in the cache layer only. Guarantee: if errors.Is(err, ErrCacheFailed) then the
-	// callback succeeded and the returned value is valid. A database error (or ErrNotFound) is returned alone and
+	// callback succeeded and the returned value is valid. A source-of-truth error (or ErrNotFound) is returned alone and
 	// never matches ErrCacheFailed. A callback must not return an error wrapping ErrCacheFailed, because it would be
-	// returned unchanged. With TolerateCacheErrors set, the call returns nil for a cache failure.
+	// returned unchanged. With TolerateCacheFailures set, the call returns nil for a cache failure.
 	ErrCacheFailed = errors.New("smartcache: cache layer failed")
 
 	// ErrNilCallback is returned when a caller-supplied callback argument is nil. It covers loader (GetByKey,
@@ -91,7 +102,7 @@ var (
 	// Delete, DeleteByAlias, DeleteByKeyPrefix), and keysDeleter (DeleteManyByKey). The returned error wraps
 	// this sentinel as fmt.Errorf("%w: %s passed to %s", ErrNilCallback, argument, method), for example
 	// "smartcache: nil callback: loader passed to GetByKey". It is an argument error: it is returned before any
-	// database or cache work, it never matches ErrCacheFailed, and it is returned the same way whether or not
-	// TolerateCacheErrors is set.
+	// source-of-truth or cache work, it never matches ErrCacheFailed, and it is returned the same way whether or not
+	// TolerateCacheFailures is set.
 	ErrNilCallback = errors.New("smartcache: nil callback")
 )

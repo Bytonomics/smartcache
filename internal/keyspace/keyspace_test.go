@@ -63,8 +63,8 @@ func TestColocatedPrefixConsistency(t *testing.T) {
 
 // TestKeyShapeNonAlias verifies the exact key shape for non-alias keys.
 func TestKeyShapeNonAlias(t *testing.T) {
-	ns, key := "app:123", "data:456"
-	got := NonAliasKey(ns, key)
+	namespace, key := "app:123", "data:456"
+	got := NonAliasKey(namespace, key)
 	expected := "bc::app:123::data:456"
 	if got != expected {
 		t.Errorf("NonAliasKey with colons: got %q, want %q", got, expected)
@@ -77,8 +77,8 @@ func TestKeyShapeNonAlias(t *testing.T) {
 
 // TestKeyShapeValueColocated verifies the exact key shape for colocated value keys.
 func TestKeyShapeValueColocated(t *testing.T) {
-	ns, pk := "app:123", "pk:456"
-	got := ValueKey(ns, pk, false)
+	namespace, pk := "app:123", "pk:456"
+	got := ValueKey(namespace, pk, false)
 	expected := "bc::{app:123}::pk:456"
 	if got != expected {
 		t.Errorf("ValueKey colocated: got %q, want %q", got, expected)
@@ -91,8 +91,8 @@ func TestKeyShapeValueColocated(t *testing.T) {
 
 // TestKeyShapeValueSharded verifies the exact key shape for sharded value keys.
 func TestKeyShapeValueSharded(t *testing.T) {
-	ns, pk := "app:123", "pk:456"
-	got := ValueKey(ns, pk, true)
+	namespace, pk := "app:123", "pk:456"
+	got := ValueKey(namespace, pk, true)
 	expected := "bc::{app:123::pk:456}"
 	if got != expected {
 		t.Errorf("ValueKey sharded: got %q, want %q", got, expected)
@@ -105,8 +105,8 @@ func TestKeyShapeValueSharded(t *testing.T) {
 
 // TestKeyShapeMembersColocated verifies the exact key shape for colocated members keys.
 func TestKeyShapeMembersColocated(t *testing.T) {
-	ns, pk := "app:123", "pk:456"
-	got := MembersKey(ns, pk, false)
+	namespace, pk := "app:123", "pk:456"
+	got := MembersKey(namespace, pk, false)
 	expected := "bc::memb::{app:123}::pk:456"
 	if got != expected {
 		t.Errorf("MembersKey colocated: got %q, want %q", got, expected)
@@ -119,8 +119,8 @@ func TestKeyShapeMembersColocated(t *testing.T) {
 
 // TestKeyShapeMembersSharded verifies the exact key shape for sharded members keys.
 func TestKeyShapeMembersSharded(t *testing.T) {
-	ns, pk := "app:123", "pk:456"
-	got := MembersKey(ns, pk, true)
+	namespace, pk := "app:123", "pk:456"
+	got := MembersKey(namespace, pk, true)
 	expected := "bc::memb::{app:123::pk:456}"
 	if got != expected {
 		t.Errorf("MembersKey sharded: got %q, want %q", got, expected)
@@ -133,8 +133,8 @@ func TestKeyShapeMembersSharded(t *testing.T) {
 
 // TestKeyShapePointerColocated verifies the exact key shape for colocated pointer keys.
 func TestKeyShapePointerColocated(t *testing.T) {
-	ns, field, value := "app:123", "email:field", "user@example.com:alt"
-	got := PointerKey(ns, field, value, false)
+	namespace, field, value := "app:123", "email:field", "user@example.com:alt"
+	got := PointerKey(namespace, field, value, false)
 	expected := "bc::grp::{app:123}::email:field::user@example.com:alt"
 	if got != expected {
 		t.Errorf("PointerKey colocated: got %q, want %q", got, expected)
@@ -147,8 +147,8 @@ func TestKeyShapePointerColocated(t *testing.T) {
 
 // TestKeyShapePointerSharded verifies the exact key shape for sharded pointer keys.
 func TestKeyShapePointerSharded(t *testing.T) {
-	ns, field, value := "app:123", "email:field", "user@example.com:alt"
-	got := PointerKey(ns, field, value, true)
+	namespace, field, value := "app:123", "email:field", "user@example.com:alt"
+	got := PointerKey(namespace, field, value, true)
 	expected := "bc::grp::{app:123::email:field::user@example.com:alt}"
 	if got != expected {
 		t.Errorf("PointerKey sharded: got %q, want %q", got, expected)
@@ -169,19 +169,19 @@ func startsWith(s, prefix string) bool {
 func TestNonAliasKeyPrefix(t *testing.T) {
 	tests := []struct {
 		name      string
-		ns        string
+		namespace string
 		keyPrefix string
 		want      string
 	}{
-		{name: "tenant prefix", ns: "user", keyPrefix: "app-1::", want: "bc::user::app-1::"},
-		{name: "colon namespace", ns: "app:123", keyPrefix: "data:", want: "bc::app:123::data:"},
-		{name: "empty key prefix", ns: "user", keyPrefix: "", want: "bc::user::"},
+		{name: "tenant prefix", namespace: "user", keyPrefix: "app-1::", want: "bc::user::app-1::"},
+		{name: "colon namespace", namespace: "app:123", keyPrefix: "data:", want: "bc::app:123::data:"},
+		{name: "empty key prefix", namespace: "user", keyPrefix: "", want: "bc::user::"},
 	}
 	for i := range tests {
 		tc := &tests[i]
 		t.Run(tc.name, func(t *testing.T) {
-			if got := NonAliasKeyPrefix(tc.ns, tc.keyPrefix); got != tc.want {
-				t.Errorf("NonAliasKeyPrefix(%q, %q) = %q, want %q", tc.ns, tc.keyPrefix, got, tc.want)
+			if got := NonAliasKeyPrefix(tc.namespace, tc.keyPrefix); got != tc.want {
+				t.Errorf("NonAliasKeyPrefix(%q, %q) = %q, want %q", tc.namespace, tc.keyPrefix, got, tc.want)
 			}
 		})
 	}
@@ -190,22 +190,22 @@ func TestNonAliasKeyPrefix(t *testing.T) {
 // TestValueMatch verifies the exact Prefix and Suffix of the alias-group value family in both modes.
 func TestValueMatch(t *testing.T) {
 	tests := []struct {
-		name     string
-		ns       string
-		pkPrefix string
-		sharded  bool
-		want     Match
+		name      string
+		namespace string
+		pkPrefix  string
+		sharded   bool
+		want      Match
 	}{
-		{name: "colocated empty pk prefix", ns: "user", want: Match{Prefix: "bc::{user}::"}},
-		{name: "colocated colon pk prefix", ns: "app:123", pkPrefix: "pk::", want: Match{Prefix: "bc::{app:123}::pk::"}},
-		{name: "sharded empty pk prefix", ns: "user", sharded: true, want: Match{Prefix: "bc::{user::", Suffix: "}"}},
-		{name: "sharded colon pk prefix", ns: "app:123", pkPrefix: "pk::", sharded: true, want: Match{Prefix: "bc::{app:123::pk::", Suffix: "}"}},
+		{name: "colocated empty pk prefix", namespace: "user", want: Match{Prefix: "bc::{user}::"}},
+		{name: "colocated colon pk prefix", namespace: "app:123", pkPrefix: "pk::", want: Match{Prefix: "bc::{app:123}::pk::"}},
+		{name: "sharded empty pk prefix", namespace: "user", sharded: true, want: Match{Prefix: "bc::{user::", Suffix: "}"}},
+		{name: "sharded colon pk prefix", namespace: "app:123", pkPrefix: "pk::", sharded: true, want: Match{Prefix: "bc::{app:123::pk::", Suffix: "}"}},
 	}
 	for i := range tests {
 		tc := &tests[i]
 		t.Run(tc.name, func(t *testing.T) {
-			if got := ValueMatch(tc.ns, tc.pkPrefix, tc.sharded); got != tc.want {
-				t.Errorf("ValueMatch(%q, %q, %t) = %+v, want %+v", tc.ns, tc.pkPrefix, tc.sharded, got, tc.want)
+			if got := ValueMatch(tc.namespace, tc.pkPrefix, tc.sharded); got != tc.want {
+				t.Errorf("ValueMatch(%q, %q, %t) = %+v, want %+v", tc.namespace, tc.pkPrefix, tc.sharded, got, tc.want)
 			}
 		})
 	}
@@ -214,22 +214,22 @@ func TestValueMatch(t *testing.T) {
 // TestMembersMatch verifies the exact Prefix and Suffix of the alias-group members family in both modes.
 func TestMembersMatch(t *testing.T) {
 	tests := []struct {
-		name     string
-		ns       string
-		pkPrefix string
-		sharded  bool
-		want     Match
+		name      string
+		namespace string
+		pkPrefix  string
+		sharded   bool
+		want      Match
 	}{
-		{name: "colocated empty pk prefix", ns: "user", want: Match{Prefix: "bc::memb::{user}::"}},
-		{name: "colocated colon pk prefix", ns: "app:123", pkPrefix: "pk::", want: Match{Prefix: "bc::memb::{app:123}::pk::"}},
-		{name: "sharded empty pk prefix", ns: "user", sharded: true, want: Match{Prefix: "bc::memb::{user::", Suffix: "}"}},
-		{name: "sharded colon pk prefix", ns: "app:123", pkPrefix: "pk::", sharded: true, want: Match{Prefix: "bc::memb::{app:123::pk::", Suffix: "}"}},
+		{name: "colocated empty pk prefix", namespace: "user", want: Match{Prefix: "bc::memb::{user}::"}},
+		{name: "colocated colon pk prefix", namespace: "app:123", pkPrefix: "pk::", want: Match{Prefix: "bc::memb::{app:123}::pk::"}},
+		{name: "sharded empty pk prefix", namespace: "user", sharded: true, want: Match{Prefix: "bc::memb::{user::", Suffix: "}"}},
+		{name: "sharded colon pk prefix", namespace: "app:123", pkPrefix: "pk::", sharded: true, want: Match{Prefix: "bc::memb::{app:123::pk::", Suffix: "}"}},
 	}
 	for i := range tests {
 		tc := &tests[i]
 		t.Run(tc.name, func(t *testing.T) {
-			if got := MembersMatch(tc.ns, tc.pkPrefix, tc.sharded); got != tc.want {
-				t.Errorf("MembersMatch(%q, %q, %t) = %+v, want %+v", tc.ns, tc.pkPrefix, tc.sharded, got, tc.want)
+			if got := MembersMatch(tc.namespace, tc.pkPrefix, tc.sharded); got != tc.want {
+				t.Errorf("MembersMatch(%q, %q, %t) = %+v, want %+v", tc.namespace, tc.pkPrefix, tc.sharded, got, tc.want)
 			}
 		})
 	}
@@ -279,13 +279,13 @@ func roundTripModes() []roundTripMode {
 
 // TestPrimaryFromValueKey_RoundTrip verifies that PrimaryFromValueKey inverts ValueKey in both modes.
 func TestPrimaryFromValueKey_RoundTrip(t *testing.T) {
-	for _, ns := range []string{"user", "app:123"} {
+	for _, namespace := range []string{"user", "app:123"} {
 		for _, pk := range []string{"5", "pk:456", "a::b"} {
 			for _, mode := range roundTripModes() {
-				t.Run(mode.name+"/"+ns+"/"+pk, func(t *testing.T) {
-					got, ok := PrimaryFromValueKey(ns, ValueKey(ns, pk, mode.sharded), mode.sharded)
+				t.Run(mode.name+"/"+namespace+"/"+pk, func(t *testing.T) {
+					got, ok := PrimaryFromValueKey(namespace, ValueKey(namespace, pk, mode.sharded), mode.sharded)
 					if !ok || got != pk {
-						t.Errorf("PrimaryFromValueKey(ValueKey(%q, %q)) = (%q, %t), want (%q, true)", ns, pk, got, ok, pk)
+						t.Errorf("PrimaryFromValueKey(ValueKey(%q, %q)) = (%q, %t), want (%q, true)", namespace, pk, got, ok, pk)
 					}
 				})
 			}
@@ -295,13 +295,13 @@ func TestPrimaryFromValueKey_RoundTrip(t *testing.T) {
 
 // TestPrimaryFromMembersKey_RoundTrip verifies that PrimaryFromMembersKey inverts MembersKey in both modes.
 func TestPrimaryFromMembersKey_RoundTrip(t *testing.T) {
-	for _, ns := range []string{"user", "app:123"} {
+	for _, namespace := range []string{"user", "app:123"} {
 		for _, pk := range []string{"5", "pk:456", "a::b"} {
 			for _, mode := range roundTripModes() {
-				t.Run(mode.name+"/"+ns+"/"+pk, func(t *testing.T) {
-					got, ok := PrimaryFromMembersKey(ns, MembersKey(ns, pk, mode.sharded), mode.sharded)
+				t.Run(mode.name+"/"+namespace+"/"+pk, func(t *testing.T) {
+					got, ok := PrimaryFromMembersKey(namespace, MembersKey(namespace, pk, mode.sharded), mode.sharded)
 					if !ok || got != pk {
-						t.Errorf("PrimaryFromMembersKey(MembersKey(%q, %q)) = (%q, %t), want (%q, true)", ns, pk, got, ok, pk)
+						t.Errorf("PrimaryFromMembersKey(MembersKey(%q, %q)) = (%q, %t), want (%q, true)", namespace, pk, got, ok, pk)
 					}
 				})
 			}
@@ -373,37 +373,37 @@ func TestPrimaryFromMembersKey_Rejects(t *testing.T) {
 // and the key builders the stores and Lua scripts already rely on.
 func TestMatchPrefixes_ConsistentWithKeyBuilders(t *testing.T) {
 	tests := []struct {
-		name string
-		ns   string
-		pk   string
+		name      string
+		namespace string
+		pk        string
 	}{
-		{name: "plain namespace empty pk", ns: "user", pk: ""},
-		{name: "colon namespace and pk", ns: "app:123", pk: "pk::"},
+		{name: "plain namespace empty pk", namespace: "user", pk: ""},
+		{name: "colon namespace and pk", namespace: "app:123", pk: "pk::"},
 	}
 	for i := range tests {
 		tc := &tests[i]
 		t.Run(tc.name, func(t *testing.T) {
-			if got := ValueMatch(tc.ns, "", false).Prefix; got != ColocatedValuePrefix(tc.ns) {
-				t.Errorf("ValueMatch(ns, \"\", false).Prefix = %q, want ColocatedValuePrefix %q", got, ColocatedValuePrefix(tc.ns))
+			if got := ValueMatch(tc.namespace, "", false).Prefix; got != ColocatedValuePrefix(tc.namespace) {
+				t.Errorf("ValueMatch(namespace, \"\", false).Prefix = %q, want ColocatedValuePrefix %q", got, ColocatedValuePrefix(tc.namespace))
 			}
-			if got := MembersMatch(tc.ns, "", false).Prefix; got != ColocatedMembersPrefix(tc.ns) {
-				t.Errorf("MembersMatch(ns, \"\", false).Prefix = %q, want ColocatedMembersPrefix %q", got, ColocatedMembersPrefix(tc.ns))
+			if got := MembersMatch(tc.namespace, "", false).Prefix; got != ColocatedMembersPrefix(tc.namespace) {
+				t.Errorf("MembersMatch(namespace, \"\", false).Prefix = %q, want ColocatedMembersPrefix %q", got, ColocatedMembersPrefix(tc.namespace))
 			}
-			if got := ValueMatch(tc.ns, tc.pk, false).Prefix; got != ValueKey(tc.ns, tc.pk, false) {
-				t.Errorf("colocated ValueMatch prefix = %q, want ValueKey %q", got, ValueKey(tc.ns, tc.pk, false))
+			if got := ValueMatch(tc.namespace, tc.pk, false).Prefix; got != ValueKey(tc.namespace, tc.pk, false) {
+				t.Errorf("colocated ValueMatch prefix = %q, want ValueKey %q", got, ValueKey(tc.namespace, tc.pk, false))
 			}
-			if m := ValueMatch(tc.ns, tc.pk, true); m.Prefix+m.Suffix != ValueKey(tc.ns, tc.pk, true) {
-				t.Errorf("sharded ValueMatch prefix+suffix = %q, want ValueKey %q", m.Prefix+m.Suffix, ValueKey(tc.ns, tc.pk, true))
+			if m := ValueMatch(tc.namespace, tc.pk, true); m.Prefix+m.Suffix != ValueKey(tc.namespace, tc.pk, true) {
+				t.Errorf("sharded ValueMatch prefix+suffix = %q, want ValueKey %q", m.Prefix+m.Suffix, ValueKey(tc.namespace, tc.pk, true))
 			}
-			if got := MembersMatch(tc.ns, tc.pk, false).Prefix; got != MembersKey(tc.ns, tc.pk, false) {
-				t.Errorf("colocated MembersMatch prefix = %q, want MembersKey %q", got, MembersKey(tc.ns, tc.pk, false))
+			if got := MembersMatch(tc.namespace, tc.pk, false).Prefix; got != MembersKey(tc.namespace, tc.pk, false) {
+				t.Errorf("colocated MembersMatch prefix = %q, want MembersKey %q", got, MembersKey(tc.namespace, tc.pk, false))
 			}
-			if m := MembersMatch(tc.ns, tc.pk, true); m.Prefix+m.Suffix != MembersKey(tc.ns, tc.pk, true) {
-				t.Errorf("sharded MembersMatch prefix+suffix = %q, want MembersKey %q", m.Prefix+m.Suffix, MembersKey(tc.ns, tc.pk, true))
+			if m := MembersMatch(tc.namespace, tc.pk, true); m.Prefix+m.Suffix != MembersKey(tc.namespace, tc.pk, true) {
+				t.Errorf("sharded MembersMatch prefix+suffix = %q, want MembersKey %q", m.Prefix+m.Suffix, MembersKey(tc.namespace, tc.pk, true))
 			}
-			prefix := Match{Prefix: NonAliasKeyPrefix(tc.ns, "k::")}
-			if !prefix.Contains(NonAliasKey(tc.ns, "k::u1")) {
-				t.Error("NonAliasKeyPrefix(ns, \"k::\") must prefix NonAliasKey(ns, \"k::u1\")")
+			prefix := Match{Prefix: NonAliasKeyPrefix(tc.namespace, "k::")}
+			if !prefix.Contains(NonAliasKey(tc.namespace, "k::u1")) {
+				t.Error("NonAliasKeyPrefix(namespace, \"k::\") must prefix NonAliasKey(namespace, \"k::u1\")")
 			}
 		})
 	}

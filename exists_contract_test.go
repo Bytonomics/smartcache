@@ -24,9 +24,9 @@ func (s existsSpy) Get(ctx context.Context, key string) ([]byte, error) {
 }
 
 // AliasGroup counts the call and delegates it, so alias caches register through a counted call.
-func (s existsSpy) AliasGroup(ns string, mode smartcache.AliasMode) smartcache.AliasOps {
+func (s existsSpy) AliasGroup(namespace string, mode smartcache.AliasMode) smartcache.AliasOps {
 	s.calls.Add(1)
-	return s.AliasCacheStore.AliasGroup(ns, mode)
+	return s.AliasCacheStore.AliasGroup(namespace, mode)
 }
 
 // Exists counts the call and delegates it.

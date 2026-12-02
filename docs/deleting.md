@@ -14,8 +14,8 @@ Every removal method belongs to one of two families.
 
 | Family | What it does | Methods |
 |---|---|---|
-| Evict | Removes entries from the cache only. Your database is not touched. | `EvictByKey`, `EvictManyByKey`, `Evict`, `EvictByKeyPrefix` |
-| Delete | Runs your deleter first, then evicts the matching entries. | `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByKeyPrefix`, `DeleteByAlias` |
+| Evict | Cache-only operation. Removes entries from the cache. Your source of truth is not touched. | `EvictByKey`, `EvictManyByKey`, `Evict`, `EvictByKeyPrefix` |
+| Delete | Through operation. Runs your deleter first, then evicts the matching entries. | `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByKeyPrefix`, `DeleteByAlias` |
 
 Use an Evict method when the row changed somewhere your code does not control.
 Use a Delete method when your code deletes the row and the cache must follow.
@@ -43,7 +43,7 @@ Only the keys it returns are evicted.
 
 Put this setup and every snippet below in one `main` package.
 The setup uses the in-memory store, so it needs no infrastructure.
-The three `delete` functions stand in for your own database calls.
+The three `delete` functions stand in for your own calls to the source of truth.
 
 ```go
 package main
@@ -90,7 +90,7 @@ func main() {
 }
 ```
 
-## Evict methods: cache only
+## Evict methods: cache-only operations
 
 An Evict method returns only an `error`.
 It reports no `Outcome`, because no deleter runs.
@@ -271,7 +271,7 @@ Nothing is evicted, and the error never matches `smartcache.ErrCacheFailed`.
 
 If the deleter succeeds but eviction fails, the result is `DeletedNotEvicted`.
 The error wraps `smartcache.ErrCacheFailed` and the real cause.
-A manager built with `smartcache.WithTolerateCacheErrors()` returns a nil error here.
+A manager built with `smartcache.WithTolerateCacheFailures()` returns a nil error here.
 The `Outcome` is `DeletedNotEvicted` either way.
 
 | Situation | Deleter runs | Outcome | Error |
@@ -284,7 +284,7 @@ The `Outcome` is `DeletedNotEvicted` either way.
 | `DeleteByAlias` on a cache from `Register` | No | `Deleted` (placeholder) | `smartcache.ErrNotAliasGroup` |
 | The deleter fails | Yes | `Deleted` (placeholder) | The deleter's own error |
 | Deleter succeeds, eviction succeeds | Yes | `Deleted` | nil |
-| Deleter succeeds, eviction fails | Yes | `DeletedNotEvicted` | Matches `smartcache.ErrCacheFailed`, or nil with `WithTolerateCacheErrors()` |
+| Deleter succeeds, eviction fails | Yes | `DeletedNotEvicted` | Matches `smartcache.ErrCacheFailed`, or nil with `WithTolerateCacheFailures()` |
 
 `DeleteByKeyPrefix` checks its arguments before it runs the deleter.
 A nil deleter, an empty prefix, and a prefix with `*` all fail first.
@@ -315,8 +315,8 @@ An alias-group cache needs `smartcache.PrefixAliasOps` instead.
 
 | Method | Result on a store without prefix support |
 |---|---|
-| `EvictByKeyPrefix` | Count 0 and `smartcache.ErrPrefixEvictNotSupported`. This error is returned even with `WithTolerateCacheErrors()`. |
-| `DeleteByKeyPrefix` | The deleter still runs. The result is count 0, `DeletedNotEvicted`, and an error that matches both `smartcache.ErrCacheFailed` and `smartcache.ErrPrefixEvictNotSupported`. With `WithTolerateCacheErrors()` the error is nil. |
+| `EvictByKeyPrefix` | Count 0 and `smartcache.ErrPrefixEvictNotSupported`. This error is returned even with `WithTolerateCacheFailures()`. |
+| `DeleteByKeyPrefix` | The deleter still runs. The result is count 0, `DeletedNotEvicted`, and an error that matches both `smartcache.ErrCacheFailed` and `smartcache.ErrPrefixEvictNotSupported`. With `WithTolerateCacheFailures()` the error is nil. |
 
 The `DeleteByKeyPrefix` case commits the delete without any eviction.
 Check store support at startup if you rely on it.
@@ -339,9 +339,9 @@ Examples are a timeout, a node that is down, or a canceled context.
 | `EvictByKeyPrefix` | Count 0. The error matches `smartcache.ErrPrefixEvictNotSupported`, not `smartcache.ErrCacheFailed`. |
 | `DeleteByKeyPrefix` | The deleter runs first. Count 0 and `DeletedNotEvicted`. The error matches both `smartcache.ErrPrefixEvictNotSupported` and `smartcache.ErrCacheFailed`. |
 
-With `DeleteByKeyPrefix`, the database row is already deleted.
+With `DeleteByKeyPrefix`, the row is already deleted from the source of truth.
 The cached entries stay until their TTL ends.
-With `WithTolerateCacheErrors()` the `DeleteByKeyPrefix` error is nil.
+With `WithTolerateCacheFailures()` the `DeleteByKeyPrefix` error is nil.
 The `EvictByKeyPrefix` error is never tolerated.
 
 Use `errors.Is(err, smartcache.ErrPrefixEvictNotSupported)` to tell two cases apart.

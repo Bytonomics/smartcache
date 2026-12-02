@@ -147,6 +147,81 @@ func TestMemAlias_TTLExpiry(t *testing.T) {
 	})
 }
 
+// assertNoEntry fails when the store holds the value, the members hash or the alias pointer for primary and ref.
+func assertNoEntry(t *testing.T, s smartcache.CacheStore, sharded bool, primary string, ref smartcache.AliasRef) {
+	t.Helper()
+	ctx := context.Background()
+	keys := map[string]string{
+		"value":   keyspace.ValueKey("user", primary, sharded),
+		"members": keyspace.MembersKey("user", primary, sharded),
+		"pointer": keyspace.PointerKey("user", ref.Field, ref.Value, sharded),
+	}
+	for name, key := range keys {
+		if ok, err := s.Exists(ctx, key); err != nil || ok {
+			t.Errorf("%s key %q must not exist after a rejected call: ok=%v err=%v", name, key, ok, err)
+		}
+	}
+}
+
+// TestR19_MemstoreAliasOps_EmptyAlias_IsRejected checks that memstore's AliasOps rejects an empty alias with the bare
+// ErrEmptyAlias before any store work. A record seeded under a valid alias must survive each rejected call, and a
+// rejected SetByAlias must leave no key for its primary.
+func TestR19_MemstoreAliasOps_EmptyAlias_IsRejected(t *testing.T) {
+	ops := []struct {
+		name string
+		run  func(ctx context.Context, o smartcache.AliasOps, ref smartcache.AliasRef) error
+	}{
+		{name: "GetByAlias", run: func(ctx context.Context, o smartcache.AliasOps, ref smartcache.AliasRef) error {
+			_, err := o.GetByAlias(ctx, ref)
+			return err
+		}},
+		{name: "SetByAlias", run: func(ctx context.Context, o smartcache.AliasOps, ref smartcache.AliasRef) error {
+			return o.SetByAlias(ctx, "9", ref, []byte("V9"), time.Minute)
+		}},
+		{name: "EvictByAlias", run: func(ctx context.Context, o smartcache.AliasOps, ref smartcache.AliasRef) error {
+			return o.EvictByAlias(ctx, ref)
+		}},
+	}
+	shapes := emptyAliasRefShapes()
+	for _, m := range aliasModes {
+		for _, op := range ops {
+			for _, shape := range shapes {
+				t.Run(m.name+" / "+op.name+" / "+shape.name, func(t *testing.T) {
+					ctx := context.Background()
+					s := newAliasStore(t)
+					o := s.AliasGroup("user", m.mode)
+					putAliasRecord(t, o, "5", time.Minute)
+
+					err := op.run(ctx, o, shape.ref)
+					if !errors.Is(err, smartcache.ErrEmptyAlias) {
+						t.Errorf("%s(%+v): err = %v, want ErrEmptyAlias", op.name, shape.ref, err)
+					}
+					if errors.Unwrap(err) != nil {
+						t.Errorf("%s(%+v): err = %v, want the bare sentinel, not wrapped", op.name, shape.ref, err)
+					}
+					assertAliasHit(t, o, "5")
+					assertNoEntry(t, s, m.mode == smartcache.AliasSharded, "9", shape.ref)
+				})
+			}
+		}
+	}
+}
+
+// emptyAliasRefShapes lists the three empty AliasRef shapes: an empty field, an empty value and both empty.
+func emptyAliasRefShapes() []struct {
+	name string
+	ref  smartcache.AliasRef
+} {
+	return []struct {
+		name string
+		ref  smartcache.AliasRef
+	}{
+		{name: "empty field", ref: smartcache.AliasRef{Field: "", Value: "ada@x.com"}},
+		{name: "empty value", ref: smartcache.AliasRef{Field: "email", Value: ""}},
+		{name: "both empty", ref: smartcache.AliasRef{}},
+	}
+}
+
 // emailRef returns the email alias that putAliasRecord stores for primary.
 func emailRef(primary string) smartcache.AliasRef {
 	return smartcache.AliasRef{Field: "email", Value: "email:" + primary}

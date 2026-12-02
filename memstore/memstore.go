@@ -24,6 +24,7 @@ type store struct {
 	mu      sync.RWMutex
 	data    map[string]entry
 	members map[string]*membersHash // membersKey -> field->aliasValue (alias-group bookkeeping)
+	clock   smartcache.Clock        // stamps expiries and checks them; shared with the alias ops
 }
 
 // membersHash is an in-memory members HASH (field -> aliasValue for one primary) with optional expiry.
@@ -39,16 +40,33 @@ var (
 	_ smartcache.PrefixCacheStore = (*store)(nil)
 )
 
-// New returns a new in-memory smartcache.CacheStore.
-func New() smartcache.CacheStore {
-	return &store{data: make(map[string]entry), members: make(map[string]*membersHash)}
+// Option configures the store that New builds.
+type Option func(*store)
+
+// WithClock sets the clock that stamps and checks expiries. The alias ops that AliasGroup returns use the
+// same clock. It panics with smartcache.ErrNilClock when c is nil, because a store without a clock cannot
+// expire entries.
+func WithClock(c smartcache.Clock) Option {
+	if c == nil {
+		panic(smartcache.ErrNilClock)
+	}
+	return func(s *store) { s.clock = c }
 }
 
-// AliasGroup returns memstore's single mode-agnostic AliasOps bound to ns. One process has no
+// New returns a new in-memory smartcache.CacheStore. Without options it expires entries by the system clock.
+func New(opts ...Option) smartcache.CacheStore {
+	s := &store{data: make(map[string]entry), members: make(map[string]*membersHash), clock: smartcache.SystemClock{}}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
+}
+
+// AliasGroup returns memstore's single mode-agnostic AliasOps bound to namespace. One process has no
 // Cluster slots, so AliasColocated and AliasSharded behave identically here; the mode only selects
 // the key strings (via internal/keyspace) so they match an equivalent redis deployment.
-func (s *store) AliasGroup(ns string, mode smartcache.AliasMode) smartcache.AliasOps {
-	return &memAliasOps{s: s, ns: ns, sharded: mode == smartcache.AliasSharded}
+func (s *store) AliasGroup(namespace string, mode smartcache.AliasMode) smartcache.AliasOps {
+	return &memAliasOps{s: s, namespace: namespace, sharded: mode == smartcache.AliasSharded}
 }
 
 func (s *store) Get(ctx context.Context, key string) ([]byte, error) {
@@ -58,7 +76,7 @@ func (s *store) Get(ctx context.Context, key string) ([]byte, error) {
 	if !ok {
 		return nil, smartcache.ErrStoreMiss
 	}
-	if !e.expiresAt.IsZero() && time.Now().After(e.expiresAt) {
+	if s.expired(e.expiresAt) {
 		s.mu.Lock()
 		if cur, stillThere := s.data[key]; stillThere && cur.expiresAt.Equal(e.expiresAt) {
 			delete(s.data, key)
@@ -75,10 +93,7 @@ func (s *store) Set(ctx context.Context, key string, val []byte, ttl time.Durati
 	cp := make([]byte, len(val))
 	copy(cp, val)
 
-	var expiresAt time.Time
-	if ttl > 0 {
-		expiresAt = time.Now().Add(ttl)
-	}
+	expiresAt := s.expAt(ttl)
 
 	s.mu.Lock()
 	s.data[key] = entry{val: cp, expiresAt: expiresAt}
@@ -102,7 +117,7 @@ func (s *store) DeleteByPrefix(ctx context.Context, keyPrefix string) (int64, er
 		if !strings.HasPrefix(key, keyPrefix) {
 			continue
 		}
-		if !aliasExpired(e.expiresAt) {
+		if !s.expired(e.expiresAt) {
 			removed++
 		}
 		delete(s.data, key) // deleting during range is safe; members are untouched
@@ -117,7 +132,7 @@ func (s *store) Exists(ctx context.Context, key string) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	if !e.expiresAt.IsZero() && time.Now().After(e.expiresAt) {
+	if s.expired(e.expiresAt) {
 		return false, nil
 	}
 	return true, nil

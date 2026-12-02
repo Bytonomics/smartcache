@@ -12,11 +12,21 @@ type AliasRef struct {
 	Value string
 }
 
+// Validate returns ErrEmptyAlias when the field or the value of a is empty, and nil otherwise. Every alias
+// method of Cache calls it before any Callback or Store work. Every AliasOps implementation calls it before
+// any Store work, so a Store author who calls AliasOps directly gets the same argument error.
+func (a AliasRef) Validate() error {
+	if a.Field == "" || a.Value == "" {
+		return ErrEmptyAlias
+	}
+	return nil
+}
+
 // UniqueKeyed is implemented by a value type T cached with a unique key. The library uses
 // CacheUniqueKey() to (a) learn a value's primary key on a GetByAlias read-through miss (alias
 // groups), and (b) derive the storage/evict key in the value-derived methods Put/Set/Evict/Delete
 // on any cache. The unique key is a SYMBOLIC identity for the cached structure — it need not equal
-// the DB primary key and MAY be a composite (e.g. "provider:subscriptionID").
+// the primary key of the source of truth and MAY be a composite (e.g. "provider:subscriptionID").
 type UniqueKeyed interface {
 	CacheUniqueKey() string
 }
@@ -25,12 +35,12 @@ type UniqueKeyed interface {
 type AliasMode int
 
 const (
-	// AliasColocated tags every key of an entity with {ns}: all of the entity's keys share one
+	// AliasColocated tags every key of an entity with {namespace}: all of the entity's keys share one
 	// Cluster slot and every op is a single atomic Lua cascade. One slot per entity (hotspot risk
 	// on Cluster with a hot entity). Default.
 	AliasColocated AliasMode = iota
-	// AliasSharded tags value+members with {ns:pk} (one slot per record) and reverse pointers with
-	// {ns:field:value} (one slot per alias), distributing load. GetByAlias is a two-hop resolve with
+	// AliasSharded tags value+members with {namespace:pk} (one slot per record) and reverse pointers with
+	// {namespace:field:value} (one slot per alias), distributing load. GetByAlias is a two-hop resolve with
 	// validate-on-read; writes/evicts are a record-slot atomic Lua plus best-effort reverse-pointer
 	// ops. No hotspot, no stale reads, weaker cross-key atomicity (self-healing).
 	AliasSharded
@@ -70,5 +80,5 @@ type PrefixAliasOps interface {
 // mirroring BatchCacheStore.
 type AliasCacheStore interface {
 	CacheStore
-	AliasGroup(ns string, mode AliasMode) AliasOps
+	AliasGroup(namespace string, mode AliasMode) AliasOps
 }

@@ -37,9 +37,9 @@ func (s touchSpy) Delete(ctx context.Context, key string) error {
 }
 
 // AliasGroup counts the call and returns alias ops that count every call they receive.
-func (s touchSpy) AliasGroup(ns string, mode smartcache.AliasMode) smartcache.AliasOps {
+func (s touchSpy) AliasGroup(namespace string, mode smartcache.AliasMode) smartcache.AliasOps {
 	s.touches.Add(1)
-	return touchAliasOps{AliasOps: s.AliasCacheStore.AliasGroup(ns, mode), touches: s.touches}
+	return touchAliasOps{AliasOps: s.AliasCacheStore.AliasGroup(namespace, mode), touches: s.touches}
 }
 
 // touchAliasOps counts every alias operation it receives and delegates it.
@@ -323,10 +323,10 @@ func checkNilCallbackRow(t *testing.T, opts []smartcache.ManagerOption, row *nil
 	}
 }
 
-// TestNilCallback_ReturnsErrNilCallback verifies that every method with a callback argument rejects a nil callback
+// TestS11_NilCallback_ReturnsErrNilCallback verifies that every method with a callback argument rejects a nil callback
 // before any work. The error wraps ErrNilCallback with the exact text, the value is nil, the outcome is the placeholder,
 // and the store is never touched. Both manager modes must agree.
-func TestNilCallback_ReturnsErrNilCallback(t *testing.T) {
+func TestS11_NilCallback_ReturnsErrNilCallback(t *testing.T) {
 	rows := append(nilCallbackRows(), nilCallbackShardedRows()...)
 	for _, mode := range managerModes() {
 		for i := range rows {

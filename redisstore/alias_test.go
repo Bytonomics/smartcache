@@ -243,6 +243,60 @@ func TestColocated_GetByAlias_BytesResult(t *testing.T) {
 	}
 }
 
+// TestR19_RedisstoreAliasOps_EmptyAlias_IsRejected checks that Colocated and Sharded reject an empty alias with the
+// bare ErrEmptyAlias before any connection call. The fake connection fails every Get and Eval with a sentinel, so a
+// call that reaches the connection returns that sentinel and fails the test. A rejected SetByAlias makes no Eval or Set.
+func TestR19_RedisstoreAliasOps_EmptyAlias_IsRejected(t *testing.T) {
+	reached := errors.New("store reached")
+	modes := []struct {
+		name string
+		mode smartcache.AliasMode
+	}{{"Colocated", smartcache.AliasColocated}, {"Sharded", smartcache.AliasSharded}}
+	shapes := []struct {
+		name string
+		ref  smartcache.AliasRef
+	}{
+		{name: "empty field", ref: smartcache.AliasRef{Field: "", Value: "ada@x.com"}},
+		{name: "empty value", ref: smartcache.AliasRef{Field: "email", Value: ""}},
+		{name: "both empty", ref: smartcache.AliasRef{}},
+	}
+	ops := []struct {
+		name string
+		run  func(o smartcache.AliasOps, ref smartcache.AliasRef) error
+	}{
+		{name: "GetByAlias", run: func(o smartcache.AliasOps, ref smartcache.AliasRef) error {
+			_, err := o.GetByAlias(context.Background(), ref)
+			return err
+		}},
+		{name: "SetByAlias", run: func(o smartcache.AliasOps, ref smartcache.AliasRef) error {
+			return o.SetByAlias(context.Background(), "9", ref, []byte("V9"), time.Minute)
+		}},
+		{name: "EvictByAlias", run: func(o smartcache.AliasOps, ref smartcache.AliasRef) error {
+			return o.EvictByAlias(context.Background(), ref)
+		}},
+	}
+	for _, m := range modes {
+		for _, op := range ops {
+			for _, shape := range shapes {
+				t.Run(m.name+" / "+op.name+" / "+shape.name, func(t *testing.T) {
+					fc := &fakeConn{getErr: reached, evalErr: reached}
+					err := op.run(opsFor(fc, m.mode), shape.ref)
+					if !errors.Is(err, smartcache.ErrEmptyAlias) {
+						t.Errorf("%s(%+v): err = %v, want ErrEmptyAlias", op.name, shape.ref, err)
+					}
+					if errors.Unwrap(err) != nil {
+						t.Errorf("%s(%+v): err = %v, want the bare sentinel, not wrapped", op.name, shape.ref, err)
+					}
+					if len(fc.evalCalls) != 0 || len(fc.setCalls) != 0 {
+						t.Errorf("%s(%+v): store was written: %d Eval, %d Set calls; want none",
+							op.name, shape.ref, len(fc.evalCalls), len(fc.setCalls))
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestSharded_GetByAlias_BytesResult(t *testing.T) {
 	fc := &fakeConn{getVal: "5", evalResult: []byte("VAL")}
 	o := opsFor(fc, smartcache.AliasSharded)

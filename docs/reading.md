@@ -38,7 +38,7 @@ type User struct {
 // CacheUniqueKey makes *User a smartcache.UniqueKeyed. Only alias reads need it.
 func (u *User) CacheUniqueKey() string { return u.ID }
 
-// db stands in for your database.
+// db stands in for your source of truth.
 var db = map[string]*User{
 	"u_1": {ID: "u_1", Name: "Ada Lovelace", Email: "ada@example.com"},
 	"u_2": {ID: "u_2", Name: "Grace Hopper", Email: "grace@example.com"},
@@ -108,7 +108,7 @@ func readUser(ctx context.Context, users *smartcache.Cache[User], id string) {
 	case errors.Is(err, smartcache.ErrNilValue):
 		fmt.Printf("%s: the loader returned nil with no error\n", id)
 	case errors.Is(err, smartcache.ErrCacheFailed):
-		// The loader worked. user is valid. Only the cache layer failed.
+		// The loader worked. user is valid. Only the cache failed.
 		fmt.Printf("%s: %s, but the cache failed: %v\n", id, user.Name, err)
 	default:
 		fmt.Printf("%s: database error: %v\n", id, err)
@@ -172,11 +172,11 @@ Check the error before you use the outcome. When the loader fails, the outcome i
 
 A cache failure never stops the loader. A failed cache read or an undecodable cached entry counts as a miss, and the loader runs.
 
-The database or loader always has the final word. When the loader returns an error, smartcache returns that error alone. It never joins it with a cache failure. A loader error never matches `ErrCacheFailed`.
+The loader always has the final word. When the loader returns an error, smartcache returns that error alone. It never joins it with a cache failure. A loader error never matches `ErrCacheFailed`.
 
-When a cache layer failure happens after a successful load, smartcache returns the error as `ErrCacheFailed` wrapping the cause. The value is still valid.
+When a cache failure happens after a successful load, smartcache returns the error as `ErrCacheFailed` wrapping the cause. The value is still valid.
 
-Set `smartcache.WithTolerateCacheErrors()` on the manager to turn these errors into nil. The value and outcome stay the same. [configuration.md](configuration.md) covers manager options.
+Set `smartcache.WithTolerateCacheFailures()` on the manager to turn these cache failures into nil. The value and outcome stay the same. [configuration.md](configuration.md) covers manager options.
 
 ### Branch on the error
 
@@ -186,14 +186,14 @@ Use `errors.Is` to branch. Test these cases in this order.
 |---|---|---|
 | `errors.Is(err, smartcache.ErrNotFound)` | The row does not exist. | nil |
 | `errors.Is(err, smartcache.ErrNilValue)` | Your loader returned `(nil, nil)`. Fix the loader. | nil |
-| `errors.Is(err, smartcache.ErrCacheFailed)` | The cache layer failed. The loader succeeded. | valid |
+| `errors.Is(err, smartcache.ErrCacheFailed)` | A cache failure. The loader succeeded. | valid |
 | any other non-nil error | Your loader failed. Treat it as transient. | nil |
 
 [error-handling.md](error-handling.md) explains the full error model.
 
 ### Negative caching
 
-Negative caching remembers that a row does not exist. It protects your database from repeated lookups of missing keys.
+Negative caching remembers that a row does not exist. It protects the source of truth from repeated lookups of missing keys.
 
 Set `NegativeTTL` in `smartcache.EntityOptions`, or use the manager option `smartcache.WithDefaultNegativeTTL`. A zero value turns it off.
 
@@ -256,7 +256,7 @@ func readManyUsers(ctx context.Context, users *smartcache.Cache[User], ids []str
 	switch {
 	case err == nil:
 	case errors.Is(err, smartcache.ErrCacheFailed):
-		// found is valid. Only the cache layer failed.
+		// found is valid. Only the cache failed.
 		fmt.Println("cache problem, values are still valid:", err)
 	case errors.Is(err, smartcache.ErrNilValue):
 		return nil, fmt.Errorf("batch loader returned a nil entry: %w", err)

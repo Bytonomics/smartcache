@@ -65,7 +65,7 @@ It also appears when a value-derived method such as `Evict` or `Delete` cannot d
 ## Setup for the snippets
 
 Put this setup and every snippet below in one `main` package.
-The three database functions stand in for your own code.
+The three source-of-truth functions stand in for your own code.
 
 ```go
 package main
@@ -117,6 +117,7 @@ func main() {
 An `AliasRef` has two fields.
 `Field` names the kind of lookup key, such as `email`.
 `Value` is the key itself, such as `ada@example.com`.
+Both must be non-empty, or every alias method returns `ErrEmptyAlias`.
 
 ```go
 type AliasRef struct {
@@ -259,7 +260,7 @@ A cache from `Register` returns `smartcache.ErrNotAliasGroup`.
 Both return before the deleter runs.
 A deleter error is returned alone and nothing is evicted.
 A failed eviction after a successful delete gives `DeletedNotEvicted` with an error that matches `smartcache.ErrCacheFailed`.
-With `smartcache.WithTolerateCacheErrors()` that error is nil.
+With `smartcache.WithTolerateCacheFailures()` that error is nil.
 The full rules are in [deleting.md](./deleting.md).
 
 ## Choose a slot mode

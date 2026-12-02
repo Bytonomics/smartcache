@@ -20,7 +20,7 @@ Every method follows the same five rules.
 1. Your callback runs first. If it fails, its error is returned alone. It never matches `smartcache.ErrCacheFailed`. The error is unchanged, except in `GetManyByKey`, which adds context with `%w`.
 2. If the cache layer fails, the method returns an error that matches `smartcache.ErrCacheFailed`. The error wraps the real cause, so `errors.Is` also matches the cause.
 3. If `errors.Is(err, smartcache.ErrCacheFailed)` is true, your callback succeeded. Any value the method returned is valid.
-4. If you build the manager with `smartcache.WithTolerateCacheErrors()`, a cache-layer failure returns `nil` instead. Callback errors and argument errors are still returned.
+4. If you build the manager with `smartcache.WithTolerateCacheFailures()`, a cache failure returns `nil` instead. Callback errors and argument errors are still returned.
 5. The library never logs. You decide what to log.
 
 An argument error is a bug in the calling code. Examples are a nil callback or an empty key prefix.
@@ -32,16 +32,16 @@ See [stores.md](stores.md).
 
 ## Why it works this way
 
-A cache is an optimization. A broken cache must never lose a write that the database accepted.
-It must also never fail a read that the database can answer.
+A cache is an optimization. A broken cache must never lose a write that the source of truth accepted.
+It must also never fail a read that the source of truth can answer.
 
 So the callback always runs first, and its result always reaches you.
-The cache problem is reported after that, as a separate error.
+The cache failure is reported after that, as a separate error.
 
-Dropping the cache error would hide an outage.
+Dropping the cache failure would hide an outage.
 Returning it as a plain failure would make you discard a good value.
 The `smartcache.ErrCacheFailed` tag solves both.
-It tells you that the database part worked and only the cache failed.
+It tells you that the callback worked and only the cache failed.
 
 The error text names the failed operation and the cause.
 For example, a failed write reads `smartcache: cache layer failed: write: <cause>`.
@@ -82,7 +82,7 @@ type User struct {
 	Name string
 }
 
-// queryUser stands in for your database read.
+// queryUser stands in for your source of truth read.
 func queryUser(_ context.Context, id string) (*User, error) {
 	return &User{ID: id, Name: "Ada"}, nil
 }
@@ -123,14 +123,14 @@ func main() {
 }
 ```
 
-## Tolerating cache errors
+## Tolerating cache failures
 
-Some callers only care about the database result.
-`smartcache.WithTolerateCacheErrors()` takes no argument and is off by default.
+Some callers only care about the result of the source of truth.
+`smartcache.WithTolerateCacheFailures()` takes no argument and is off by default.
 It applies to every cache registered on that manager.
 You cannot set it per cache.
 
-With the option on, a cache-layer failure returns `nil`.
+With the option on, a cache failure returns `nil`.
 The returned value and the `Outcome` do not change.
 You can still see the failure in the `Outcome`.
 
@@ -157,7 +157,7 @@ func main() {
 	mgr, err := smartcache.NewManager(
 		memstore.New(),
 		smartcache.WithDefaultTTL(time.Minute),
-		smartcache.WithTolerateCacheErrors(),
+		smartcache.WithTolerateCacheFailures(),
 	)
 	if err != nil {
 		log.Fatal(err)
@@ -167,7 +167,7 @@ func main() {
 		log.Fatal(err)
 	}
 	user, outcome, err := users.PutByKey(ctx, "u1", func(context.Context) (*User, error) {
-		return &User{ID: "u1", Name: "Ada"}, nil // your database write
+		return &User{ID: "u1", Name: "Ada"}, nil // your source of truth write
 	})
 	if err != nil {
 		log.Fatal(err) // a writer error or an argument error
@@ -190,7 +190,7 @@ Three outcomes mean the callback worked and the cache did not.
 | `WrittenNotCached` | `PutByKey`, `Put`, `PutAliased` | matches `ErrCacheFailed` | `nil` |
 | `DeletedNotEvicted` | `DeleteByKey`, `Delete`, `DeleteManyByKey`, `DeleteByAlias`, `DeleteByKeyPrefix` | matches `ErrCacheFailed` | `nil` |
 
-The other outcomes carry no cache error.
+The other outcomes carry no cache failure.
 `Hit`, `Written` and `Deleted` return `nil`.
 `NegativeHit` returns `smartcache.ErrNotFound`.
 
@@ -214,6 +214,7 @@ In each list, "matches `ErrCacheFailed`" means the error is `nil` when tolerated
 - `GetByKey` returns the loaded value with an `ErrCacheFailed` error when a read, decode, encode or write fails. The outcome is `LoadedNotCached` if the encode or write failed, and `Loaded` otherwise.
 - `GetByAlias` follows the same rules. A loaded value with an empty `CacheUniqueKey()` is returned with `LoadedNotCached`. The error matches both `ErrCacheFailed` and `ErrNotUniqueKeyed`.
 - `GetByAlias` on a cache built with `Register` returns `ErrNotAliasGroup` bare.
+- `GetByAlias` returns `ErrEmptyAlias` bare when the alias field or value is empty. It runs before the loader.
 - `GetManyByKey` treats a key that cannot be read or decoded as a miss. It loads that key with `loadMissing`.
 - `GetManyByKey` returns the full map and an `ErrCacheFailed` error when a read, decode or populate step fails.
 - `GetManyByKey` returns a `loadMissing` error with added context and a `nil` map. The error matches the original with `errors.Is` and never matches `ErrCacheFailed`.
@@ -227,9 +228,11 @@ In each list, "matches `ErrCacheFailed`" means the error is `nil` when tolerated
 - `PutByKey` returns the written value, the outcome `WrittenNotCached` and an `ErrCacheFailed` error when encoding or caching fails.
 - `Put` derives the key from the value after the writer succeeds. If the key cannot be derived, the write has already committed. `Put` returns the value with `WrittenNotCached`. The error matches both `ErrCacheFailed` and `ErrNotUniqueKeyed`.
 - `PutAliased` returns `ErrNotAliasGroup` bare on a plain cache. Otherwise it follows `PutByKey`.
+- `PutAliased` returns `ErrEmptyAlias` bare when the alias field or value is empty. It checks before the writer runs, so nothing is written.
 - `SetByKey`, `Set` and `SetAliased` return `ErrNilValue` for a `nil` value. They write nothing.
 - `Set` also returns `ErrNotUniqueKeyed` bare when it cannot derive a key.
 - `SetAliased` returns `ErrNotAliasGroup` bare on a plain cache.
+- `SetAliased` returns `ErrEmptyAlias` bare when the alias field or value is empty. It writes nothing.
 - A failed encode or write in the three `Set` methods returns an error that matches `ErrCacheFailed`.
 
 ### Evictions
@@ -238,6 +241,7 @@ In each list, "matches `ErrCacheFailed`" means the error is `nil` when tolerated
 - `EvictManyByKey` tries every key. It joins the failures into one error.
 - `Evict` returns `ErrNilValue` or `ErrNotUniqueKeyed` bare when it cannot derive a key.
 - `EvictByAlias` returns `ErrNotAliasGroup` bare on a plain cache.
+- `EvictByAlias` returns `ErrEmptyAlias` bare when the alias field or value is empty. It evicts nothing.
 - `EvictByKeyPrefix` returns `ErrEmptyKeyPrefix` or `ErrWildcardKeyPrefix` bare, before it does any work.
 - `EvictByKeyPrefix` returns `ErrPrefixEvictNotSupported` bare when the store cannot delete by prefix. A refused or unknown Redis `SCAN` gives the same bare error. It does not match `ErrCacheFailed`.
 - `EvictByKeyPrefix` returns the count removed so far and an `ErrCacheFailed` error. This happens when the store fails partway with any other error.
@@ -251,6 +255,7 @@ In each list, "matches `ErrCacheFailed`" means the error is `nil` when tolerated
 - `DeleteManyByKey` returns a keys deleter error unchanged. It evicts nothing, even if the keys deleter also returned keys.
 - `DeleteManyByKey` evicts every other key when one eviction fails. It then returns `DeletedNotEvicted` and an `ErrCacheFailed` error. An empty key list returns `Deleted`.
 - `DeleteByAlias` returns `ErrNotAliasGroup` bare before the deleter runs.
+- `DeleteByAlias` returns `ErrEmptyAlias` bare when the alias field or value is empty. It checks before the deleter runs.
 - `DeleteByKeyPrefix` checks its arguments first. A nil deleter, an empty prefix and a wildcard prefix return their errors before the deleter runs.
 - `DeleteByKeyPrefix` runs the deleter even when the store cannot delete by prefix. It does the same when Redis refuses `SCAN`. It then returns `DeletedNotEvicted`. The error matches both `ErrCacheFailed` and `ErrPrefixEvictNotSupported`.
 - `DeleteByKeyPrefix` returns the count removed so far when the eviction fails partway.
@@ -258,12 +263,13 @@ In each list, "matches `ErrCacheFailed`" means the error is `nil` when tolerated
 ## Argument errors
 
 These errors are bugs in the calling code.
-They never match `ErrCacheFailed`, and `WithTolerateCacheErrors` does not hide them.
+They never match `ErrCacheFailed`, and `WithTolerateCacheFailures` does not hide them.
 
 - `ErrNilCallback`: a callback argument is `nil`. See the three kinds of nil below.
 - `ErrNilValue`: a value you pass is `nil`, or a callback returned no value. This includes a loader or writer that returns `(nil, nil)`.
 - `ErrNotUniqueKeyed`: a value-derived method needs a key, but the type has no usable `CacheUniqueKey()`. `Put` is the exception. After a successful write, it reports this as a cache failure.
 - `ErrNotAliasGroup`: an alias method ran on a cache built with `Register`.
+- `ErrEmptyAlias`: the alias field or value is empty. `GetByAlias`, `PutAliased`, `SetAliased`, `EvictByAlias` and `DeleteByAlias` return it.
 - `ErrEmptyKeyPrefix`: the key prefix is empty.
 - `ErrWildcardKeyPrefix`: the key prefix contains `*`.
 - `ErrPrefixEvictNotSupported`: a direct `EvictByKeyPrefix` call ran on a store that cannot delete by prefix. Redis refusing `SCAN` also gives this error. See [Prefix eviction errors](#prefix-eviction-errors).
@@ -289,9 +295,9 @@ They never match `ErrCacheFailed`, and `WithTolerateCacheErrors` does not hide t
 The error wraps `ErrNilCallback`. Its text names the argument and the method.
 For example: `smartcache: nil callback: loader passed to GetByKey`.
 
-The library returns it before any database or cache work.
+The library returns it before any callback or cache work.
 It never matches `ErrCacheFailed`.
-`WithTolerateCacheErrors` does not change it.
+`WithTolerateCacheFailures` does not change it.
 The check comes first, before every other argument error.
 It also runs before the `GetManyByKey` empty-keys shortcut.
 
@@ -315,9 +321,9 @@ This rule also holds for a `KeyScanner` that your own code wrote.
 | `DeleteByKeyPrefix` | `DeletedNotEvicted`. Matches `ErrPrefixEvictNotSupported` and `ErrCacheFailed`. | `DeletedNotEvicted`. Matches `ErrCacheFailed`. |
 
 `DeleteByKeyPrefix` runs your deleter first.
-So the database row is already deleted.
+So the row is already deleted from the source of truth.
 The cached entries stay until their TTL ends.
-With `WithTolerateCacheErrors`, the `DeleteByKeyPrefix` error becomes `nil`. The outcome stays `DeletedNotEvicted`.
+With `WithTolerateCacheFailures`, the `DeleteByKeyPrefix` error becomes `nil`. The outcome stays `DeletedNotEvicted`.
 The `EvictByKeyPrefix` unsupported error is not tolerated.
 
 Use `errors.Is(err, smartcache.ErrPrefixEvictNotSupported)` to tell two cases apart.
@@ -347,10 +353,12 @@ The wrapped error is returned as you built it.
 Setup problems are returned or raised when you build the manager and the caches.
 
 - `smartcache.NewManager` returns `ErrNilStore` for a `nil` store.
-- `smartcache.Register` returns `ErrEmptyName`, `ErrEmptyPrefix`, `ErrDuplicateName`, `ErrInvalidTTL` or `ErrInvalidJitterFraction` for invalid input.
+- `smartcache.NewManager` returns `ErrNilClock` for a `nil` clock and `ErrNilRandomSource` for a `nil` random source.
+- `smartcache.Register` returns `ErrEmptyName`, `ErrEmptyNamespace`, `ErrDuplicateName`, `ErrInvalidTTL` or `ErrInvalidJitterFraction` for invalid input.
 - `smartcache.Register` and `smartcache.RegisterAliasGroup` panic with `ErrPointerType` when `T` is a pointer type. Use `Register[User]`, not `Register[*User]`.
 - `smartcache.RegisterAliasGroup` panics when the store does not implement `AliasCacheStore`. The panic wraps `ErrAliasingNotSupported`. It also panics when `T` does not implement `UniqueKeyed`.
 - `redisstore.New` panics with `redisstore.ErrKeyScannerRequired` when the connection cannot scan keys or is `nil`.
+- `memstore.WithClock` panics with `ErrNilClock` for a `nil` clock.
 
 ## Related
 

@@ -27,7 +27,7 @@ func cacheFailure(op string, causes ...error) error {
 // bindAliasGroup attaches the alias strategy for the cache's namespace and mode. It also records the prefix
 // capability when the strategy has it. It runs once, from RegisterAliasGroup.
 func (c *Cache[T]) bindAliasGroup(store AliasCacheStore, mode AliasMode) {
-	c.aliasOps = store.AliasGroup(c.opts.Prefix, mode)
+	c.aliasOps = store.AliasGroup(c.opts.Namespace, mode)
 	if pa, ok := c.aliasOps.(PrefixAliasOps); ok {
 		c.prefixAlias = pa
 	}
@@ -158,7 +158,7 @@ func (c *Cache[T]) evictPrefixRaw(ctx context.Context, keyPrefix string) (int64,
 	if c.prefixStore == nil {
 		return 0, ErrPrefixEvictNotSupported
 	}
-	n, err := c.prefixStore.DeleteByPrefix(ctx, keyspace.NonAliasKeyPrefix(c.opts.Prefix, keyPrefix))
+	n, err := c.prefixStore.DeleteByPrefix(ctx, keyspace.NonAliasKeyPrefix(c.opts.Namespace, keyPrefix))
 	return n, prefixEvictFailure(err)
 }
 

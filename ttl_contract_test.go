@@ -10,10 +10,9 @@ import (
 	"github.com/Bytonomics/smartcache/memstore"
 )
 
-// TestTTLContract_JitterRules checks the TTL passed to CacheStore.Set. Jitter is fixed at fraction 0.5 with random
+// TestR5_TTLContract_JitterRules checks the TTL passed to CacheStore.Set. Jitter is fixed at fraction 0.5 with random
 // value 0.5, so a jittered one-minute TTL is 45s exactly.
-func TestTTLContract_JitterRules(t *testing.T) {
-	defer smartcache.SetJitterRandForTest(func() float64 { return 0.5 })()
+func TestR5_TTLContract_JitterRules(t *testing.T) {
 	tests := []struct {
 		name          string
 		ttl           time.Duration
@@ -30,7 +29,8 @@ func TestTTLContract_JitterRules(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			store := &captureStore{CacheStore: memstore.New()}
-			mgr, err := smartcache.NewManager(store, smartcache.WithDefaultJitterFraction(0.5))
+			mgr, err := smartcache.NewManager(store, smartcache.WithDefaultJitterFraction(0.5),
+				smartcache.WithRandomSource(randomFunc(func() float64 { return 0.5 })))
 			if err != nil {
 				t.Fatalf("NewManager: %v", err)
 			}
@@ -57,10 +57,10 @@ func TestTTLContract_JitterRules(t *testing.T) {
 func TestTTLContract_GetManyJittersEachKey(t *testing.T) {
 	values := []float64{0, 0.5, 0.25}
 	next := 0
-	defer smartcache.SetJitterRandForTest(func() float64 { next++; return values[next-1] })()
+	random := randomFunc(func() float64 { next++; return values[next-1] })
 	ctx := context.Background()
 	store := &captureStore{CacheStore: memstore.New()}
-	mgr, err := smartcache.NewManager(store, smartcache.WithDefaultJitterFraction(0.5))
+	mgr, err := smartcache.NewManager(store, smartcache.WithDefaultJitterFraction(0.5), smartcache.WithRandomSource(random))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

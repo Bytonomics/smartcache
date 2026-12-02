@@ -119,10 +119,10 @@ func TestGetMany_PartialMiss_OneBatchedLoad(t *testing.T) {
 	}
 }
 
-// TestGetMany_NegativeCachesNotFound verifies an id absent from loadMissing's
+// TestR6_GetMany_NegativeCachesNotFound verifies an id absent from loadMissing's
 // result is negative-cached (when NegativeTTL > 0), omitted from the returned
 // map, and served as a warm negative hit on the next call.
-func TestGetMany_NegativeCachesNotFound(t *testing.T) {
+func TestR6_GetMany_NegativeCachesNotFound(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -244,7 +244,7 @@ func TestGetMany_LoadError_Propagates(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	loadErr := errors.New("db down")
+	loadErr := errors.New("source of truth down")
 	loadMissing := func(ctx context.Context, missing []string) (map[string]*sample, error) {
 		return nil, loadErr
 	}

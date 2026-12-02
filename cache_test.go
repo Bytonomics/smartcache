@@ -13,13 +13,13 @@ import (
 	"github.com/Bytonomics/smartcache/memstore"
 )
 
-// TestGet_ReadThrough_MissThenHit verifies cache miss followed by cache hit behavior.
-func TestGet_ReadThrough_MissThenHit(t *testing.T) {
+// TestS1_Get_ReadThrough_MissThenHit verifies cache miss followed by cache hit behavior.
+func TestS1_Get_ReadThrough_MissThenHit(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
-	c, err := smartcache.Register[sample](mgr, "read-through", &smartcache.EntityOptions{Prefix: ptr("p"), TTL: ptr(time.Minute)})
+	c, err := smartcache.Register[sample](mgr, "read-through", &smartcache.EntityOptions{Namespace: ptr("p"), TTL: ptr(time.Minute)})
 	if err != nil {
 		t.Fatalf("Register failed: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestEvict_ReloadsOnNextGet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
-	c, err := smartcache.Register[sample](mgr, "evict-reload", &smartcache.EntityOptions{Prefix: ptr("p"), TTL: ptr(time.Minute)})
+	c, err := smartcache.Register[sample](mgr, "evict-reload", &smartcache.EntityOptions{Namespace: ptr("p"), TTL: ptr(time.Minute)})
 	if err != nil {
 		t.Fatalf("Register failed: %v", err)
 	}
@@ -122,8 +122,8 @@ func TestEvict_ReloadsOnNextGet(t *testing.T) {
 	}
 }
 
-// TestNegativeCaching_Enabled verifies negative caching when enabled.
-func TestNegativeCaching_Enabled(t *testing.T) {
+// TestS3_NegativeCaching_Enabled verifies negative caching when enabled.
+func TestS3_NegativeCaching_Enabled(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -172,8 +172,8 @@ func TestNegativeCaching_Enabled(t *testing.T) {
 	}
 }
 
-// TestNegativeCaching_Disabled verifies smartcache.ErrNotFound is not cached when NegativeTTL is 0.
-func TestNegativeCaching_Disabled(t *testing.T) {
+// TestR6_NegativeCaching_Disabled verifies smartcache.ErrNotFound is not cached when NegativeTTL is 0.
+func TestR6_NegativeCaching_Disabled(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -279,8 +279,8 @@ func TestEvictMany_JoinsErrors(t *testing.T) {
 	}
 }
 
-// TestSet_ThenHit verifies Set populates cache and is served on next Get.
-func TestSet_ThenHit(t *testing.T) {
+// TestS2_Set_ThenHit verifies Set populates cache and is served on next Get.
+func TestS2_Set_ThenHit(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -315,9 +315,9 @@ func TestSet_ThenHit(t *testing.T) {
 	}
 }
 
-// TestPut_WriterSuccess_ThenHit verifies Put runs writer, caches its result,
+// TestS5_Put_WriterSuccess_ThenHit verifies Put runs writer, caches its result,
 // and the value is served from cache on the next Get.
-func TestPut_WriterSuccess_ThenHit(t *testing.T) {
+func TestS5_Put_WriterSuccess_ThenHit(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -363,9 +363,9 @@ func TestPut_WriterSuccess_ThenHit(t *testing.T) {
 	}
 }
 
-// TestPut_WriterError_PropagatedNotCached verifies a writer error is returned
+// TestS5_Put_WriterError_PropagatedNotCached verifies a writer error is returned
 // unchanged and the cache is left untouched.
-func TestPut_WriterError_PropagatedNotCached(t *testing.T) {
+func TestS5_Put_WriterError_PropagatedNotCached(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -406,9 +406,9 @@ func TestPut_WriterError_PropagatedNotCached(t *testing.T) {
 	}
 }
 
-// TestPut_WriterNilValue_ErrNilValue verifies a writer returning (nil, nil)
+// TestR3_Put_WriterNilValue_ErrNilValue verifies a writer returning (nil, nil)
 // is rejected with ErrNilValue and the cache is left untouched.
-func TestPut_WriterNilValue_ErrNilValue(t *testing.T) {
+func TestR3_Put_WriterNilValue_ErrNilValue(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -447,10 +447,10 @@ func TestPut_WriterNilValue_ErrNilValue(t *testing.T) {
 	}
 }
 
-// TestPut_PopulateFailure_NonFatal verifies a cache-side Set failure after a
+// TestR2_Put_PopulateFailure_NonFatal verifies a cache-side Set failure after a
 // successful writer still returns the written value, with Outcome ==
 // WrittenNotCached, and never fails the call.
-func TestPut_PopulateFailure_NonFatal(t *testing.T) {
+func TestR2_Put_PopulateFailure_NonFatal(t *testing.T) {
 	store := failSetStore{memstore.New()}
 	mgr, err := smartcache.NewManager(store)
 	if err != nil {
@@ -478,10 +478,10 @@ func TestPut_PopulateFailure_NonFatal(t *testing.T) {
 	}
 }
 
-// TestPut_ConcurrentCalls_NotDeduped verifies Put never uses singleflight:
+// TestR7_Put_ConcurrentCalls_NotDeduped verifies Put never uses singleflight:
 // two concurrent Put calls for the same key both run their own writer, unlike
 // Get's loader deduplication.
-func TestPut_ConcurrentCalls_NotDeduped(t *testing.T) {
+func TestR7_Put_ConcurrentCalls_NotDeduped(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -515,8 +515,8 @@ func TestPut_ConcurrentCalls_NotDeduped(t *testing.T) {
 	}
 }
 
-// TestSingleflight_DedupsColdLoads verifies concurrent Gets deduplicate loader calls.
-func TestSingleflight_DedupsColdLoads(t *testing.T) {
+// TestR7_Singleflight_DedupsColdLoads verifies concurrent Gets deduplicate loader calls.
+func TestR7_Singleflight_DedupsColdLoads(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -624,8 +624,8 @@ func TestSingleflight_PopulatesNegativeMarkerOnce(t *testing.T) {
 	}
 }
 
-// TestGet_TransientLoaderError_NotCached verifies transient errors are not cached.
-func TestGet_TransientLoaderError_NotCached(t *testing.T) {
+// TestR6_GetByKey_TransientLoaderError_NotCached verifies transient errors are not cached.
+func TestR6_GetByKey_TransientLoaderError_NotCached(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
@@ -638,7 +638,7 @@ func TestGet_TransientLoaderError_NotCached(t *testing.T) {
 	var calls int
 	loader := func(ctx context.Context) (*sample, error) {
 		calls++
-		return nil, errors.New("db down")
+		return nil, errors.New("source of truth down")
 	}
 
 	ctx := context.Background()
@@ -866,11 +866,11 @@ func testNotUniqueKeyedEvictReturnsError(t *testing.T) {
 	}
 }
 
-// TestValueDerivedMethods_PutAndEvict verifies the new value-derived methods:
+// TestR15_ValueDerivedMethods_PutAndEvict verifies the new value-derived methods:
 // Put(ctx, writer), Set(ctx, val), and Evict(ctx, val) work correctly
 // for types implementing UniqueKeyed, and return ErrNotUniqueKeyed for types
 // that do not implement UniqueKeyed.
-func TestValueDerivedMethods_PutAndEvict(t *testing.T) {
+func TestR15_ValueDerivedMethods_PutAndEvict(t *testing.T) {
 	tests := []struct {
 		name string
 		fn   func(t *testing.T)
@@ -891,10 +891,10 @@ func TestValueDerivedMethods_PutAndEvict(t *testing.T) {
 	}
 }
 
-// TestRegister_PanicsOnPointerType verifies T being a pointer type panics: it is a
+// TestR9_Register_PanicsOnPointerType verifies T being a pointer type panics: it is a
 // programming error (the wrong generic instantiation at the call site),
 // caught at construction rather than returned as a runtime error.
-func TestRegister_PanicsOnPointerType(t *testing.T) {
+func TestR9_Register_PanicsOnPointerType(t *testing.T) {
 	mgr, err := smartcache.NewManager(memstore.New())
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)

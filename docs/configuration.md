@@ -14,7 +14,7 @@ First, a non-nil `EntityOptions` field.
 Second, the manager default.
 Third, the built-in default in the tables below.
 
-No option checks its own argument.
+The default options do not check their arguments.
 `Register` validates the resolved values.
 
 ## Manager options
@@ -28,13 +28,15 @@ Pass these to `smartcache.NewManager(store, options...)`.
 | `WithDefaultNegativeTTL` | `time.Duration` | 0 (off) | Default lifetime of a cached not-found marker. 0 turns negative caching off. |
 | `WithDefaultDisableSingleflight` | `bool` | false | When true, concurrent cold loads for one key are not shared. |
 | `WithDefaultCodec` | `smartcache.Codec` | nil, which means JSON | Default serialization for caches that set no codec. |
-| `WithTolerateCacheErrors` | none | off | Cache-layer failures return nil instead of `ErrCacheFailed`. Applies to every cache on the manager. |
+| `WithTolerateCacheFailures` | none | off | Cache failures return nil instead of `ErrCacheFailed`. Applies to every cache on the manager. |
+| `WithClock` | `smartcache.Clock` | `smartcache.SystemClock` | Times Loader and Load-missing calls. A nil value makes `NewManager` return `ErrNilClock`. |
+| `WithRandomSource` | `smartcache.RandomSource` | `crypto/rand` | Decides each jitter. A nil value makes `NewManager` return `ErrNilRandomSource`. |
 | `WithOTLP` | `smartcache.OTLPConfig` | not set, so metrics are off | Exports metrics over OpenTelemetry OTLP. |
 
-`WithTolerateCacheErrors` has no per-cache override.
+`WithTolerateCacheFailures` has no per-cache override.
 It changes only the returned error.
 The value and the `Outcome` stay the same.
-The database or callback error, and argument errors, are still returned.
+The callback error, and argument errors, are still returned.
 [error-handling.md](error-handling.md) explains the full rules.
 
 `Manager.Shutdown(ctx)` flushes the final metrics batch and stops the exporter.
@@ -74,7 +76,7 @@ Every field is optional.
 
 | Field | Type | Default when nil | Overrides |
 |---|---|---|---|
-| `Prefix` | `*string` | the registered name | none |
+| `Namespace` | `*string` | the registered name | none |
 | `TTL` | `*time.Duration` | the manager default TTL | `WithDefaultTTL` |
 | `AllowInfinite` | `*bool` | false | none |
 | `JitterFraction` | `*float64` | the manager default, 0.10 | `WithDefaultJitterFraction` |
@@ -83,9 +85,9 @@ Every field is optional.
 | `Codec` | `smartcache.Codec` | the manager default codec, else JSON | `WithDefaultCodec` |
 | `AliasMode` | `*smartcache.AliasMode` | `smartcache.AliasColocated` | none |
 
-`Prefix` namespaces the keys this cache stores.
-An empty prefix returns `ErrEmptyPrefix`.
-Give each cache its own prefix, because caches with one prefix share entries.
+`Namespace` prefixes every storage key of this cache.
+An empty namespace returns `ErrEmptyNamespace`.
+Give each cache its own namespace, because caches with one namespace share entries.
 
 `AllowInfinite` has no manager default.
 When true, a TTL of zero means the entry never expires.
@@ -128,7 +130,7 @@ func main() {
 		smartcache.WithDefaultTTL(time.Hour),
 		smartcache.WithDefaultJitterFraction(0.05),
 		smartcache.WithDefaultNegativeTTL(30*time.Second),
-		smartcache.WithTolerateCacheErrors(),
+		smartcache.WithTolerateCacheFailures(),
 		smartcache.WithOTLP(smartcache.OTLPConfig{
 			URL:           &url,
 			Insecure:      &insecure,
@@ -163,6 +165,8 @@ func main() {
 | Error | When |
 |---|---|
 | `ErrNilStore` | The store argument is nil. |
+| `ErrNilClock` | `WithClock` received a nil `Clock`. |
+| `ErrNilRandomSource` | `WithRandomSource` received a nil `RandomSource`. |
 | `smartcache: WithOTLP requires a non-nil URL` | `OTLPConfig.URL` is nil. This error has no sentinel value. |
 | `smartcache: WithOTLP header key must not be empty` | A key in `OTLPConfig.Headers` is empty. This error has no sentinel value. |
 | `smartcache: WithOTLP resource attribute key must not be empty` | A key in `OTLPConfig.ResourceAttributes` is empty. This error has no sentinel value. |
@@ -179,7 +183,7 @@ A failed `Register` never uses up the name.
 |---|---|---|
 | 1 | `ErrEmptyName` | The name is empty. |
 | 2 | `ErrDuplicateName` | A cache with this name is already registered. The error also quotes the name. |
-| 3 | `ErrEmptyPrefix` | `EntityOptions.Prefix` points to an empty string. |
+| 3 | `ErrEmptyNamespace` | `EntityOptions.Namespace` points to an empty string. |
 | 4 | `ErrInvalidTTL` | The resolved TTL is zero or less and `AllowInfinite` is false. |
 | 5 | `ErrInvalidJitterFraction` | The resolved fraction is below 0 or at 1 and above. |
 | 6 | `smartcache: register "<name>" metrics: ...` | A metric instrument could not be created. It wraps the cause. This error has no sentinel value. |
@@ -202,7 +206,7 @@ Without it, recording does nothing.
 
 Each registered cache gets its own instruments.
 The name is `smartcache.<name>.<event>`.
-Here `<name>` is the registered cache name, not the prefix.
+Here `<name>` is the registered cache name, not the namespace.
 No attributes are attached, so no metric is labeled by cache key.
 
 | Metric | Type | Meaning |

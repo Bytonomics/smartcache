@@ -73,7 +73,7 @@ choice. Do not change any code.
 ```text
 Use the using-smartcache skill. Review how this project uses SmartCache.
 For each cache, check that it sets a TTL. Check that callers treat
-ErrCacheFailed as success of the database operation. Check the eviction
+ErrCacheFailed as success of the callback. Check the eviction
 order after writes. Check each alias group and that its type implements
 UniqueKeyed. Report findings grouped by file with the file and line, and
 say what the one-line fix is. Do not change any code.

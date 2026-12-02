@@ -5,22 +5,23 @@ title: "smartcache: Concepts"
 
 # Concepts
 
-smartcache puts a typed cache in front of your database.
+smartcache puts a typed cache in front of your source of truth.
 This page explains the ideas behind it.
 Each term appears once, with its Go identifier next to it.
 
 ## Manager and Register
 
-A `smartcache.Manager` owns one backend store, a set of defaults, and an optional metrics exporter.
+A `smartcache.Manager` owns one store, a set of defaults, and an optional metrics exporter.
 You build it with `smartcache.NewManager(store, options...)`.
 `NewManager` returns `smartcache.ErrNilStore` when the store is nil.
 
 `smartcache.Register[T](mgr, name, opts)` creates a `*smartcache.Cache[T]` on the manager.
 `Register` is a package-level function because Go methods cannot take type parameters.
 The `name` must be unique on the manager.
-It is also the metric name and the default key prefix.
+It is also the metric name and the default namespace.
 
 `T` is a plain value type, such as `User`.
+`T` is the cached entity of that cache.
 `Register[*User]` panics with `smartcache.ErrPointerType`, because every method already returns `*T`.
 
 `opts` is a `*smartcache.EntityOptions`.
@@ -34,28 +35,28 @@ You may pass nil for `opts` when the manager supplies every setting.
 
 ## The store
 
-`smartcache.CacheStore` is the backend interface.
+`smartcache.CacheStore` is the store interface.
 It has four methods: `Get`, `Set`, `Delete`, and `Exists`.
 All of them work on raw bytes.
 The cache encodes values with a `smartcache.Codec`, which is JSON by default.
 So the store never sees your type `T`.
 
-The store is your cache backend, never your database.
+The store holds cache entries, never the source of truth.
 A store reports an absent key with `smartcache.ErrStoreMiss`.
 The cache handles that signal itself, and callers never see it.
 Stores can add optional abilities: `BatchCacheStore`, `PrefixCacheStore`, and `AliasCacheStore`.
 The `memstore` and `redisstore` packages ship with the library.
 [stores.md](stores.md) has the details.
 
-## Through the source of truth, and cache only
+## Through operation and cache-only operation
 
-The methods come in two families.
-The first family runs a callback against your database and then updates the cache.
-Its names start with `Get`, `Put`, or `Delete`.
-The second family touches only the cache.
+The methods come in two kinds.
+A Through operation runs a callback against the source of truth first.
+Then it updates the cache. Its names start with `Get`, `Put`, or `Delete`.
+A cache-only operation touches only the cache.
 Its names start with `Set` or `Evict`.
 
-| Through the source of truth | Cache only |
+| Through operation | Cache-only operation |
 |---|---|
 | `GetByKey(key, loader)` | none |
 | `GetManyByKey(keys, loadMissing)` | none |
@@ -69,7 +70,7 @@ Its names start with `Set` or `Evict`.
 | `DeleteByKeyPrefix(prefix, deleter)` | `EvictByKeyPrefix(prefix)` |
 | `DeleteByAlias(alias, deleter)` | `EvictByAlias(alias)` |
 
-Use the cache-only family when you already did the real write yourself.
+Use a cache-only operation when you already did the real write yourself.
 For example, you ran the `INSERT` and now want the cache to match.
 Methods without a `ByKey` or `ByAlias` suffix, such as `Put` and `Evict`, take the key from `val.CacheUniqueKey()`.
 That needs `T` to implement `smartcache.UniqueKeyed`.
@@ -80,14 +81,14 @@ Otherwise they report an error that matches `smartcache.ErrNotUniqueKeyed`.
 A read goes to the cache first.
 On a hit, it returns the cached value and never calls your loader.
 On a miss, it calls your `smartcache.Loader`, stores the result, and returns it.
-A cache read that fails also falls through to the loader, so you still get the database answer.
+A cache read that fails also falls through to the loader, so you still get the answer from the source of truth.
 
-A write runs your `smartcache.Writer` against your database first.
+A write runs your `smartcache.Writer` against the source of truth first.
 Only after the writer succeeds does the cache store the value the writer returned.
 If the writer fails, its error is returned and the cache is untouched.
-So a write is database first, then cache.
+So a write changes the source of truth first, then the cache.
 
-A delete runs your `smartcache.Deleter` against your database first.
+A delete runs your `smartcache.Deleter` against the source of truth first.
 Only after the deleter succeeds does the cache evict the entry.
 If the deleter fails, its error is returned and the cache is untouched.
 
@@ -131,7 +132,7 @@ func main() {
 
 	// Read through: the cache is empty, so the loader runs and its result is cached.
 	user, outcome, err := users.GetByKey(ctx, "u_1", func(context.Context) (*User, error) {
-		return &User{ID: "u_1", Name: "Ada Lovelace"}, nil // your database read
+		return &User{ID: "u_1", Name: "Ada Lovelace"}, nil // your source of truth read
 	})
 	if err != nil {
 		panic(err)
@@ -146,7 +147,7 @@ func main() {
 
 	// Write: the writer runs first, then the cache stores what it returned.
 	saved, outcome, err := users.PutByKey(ctx, "u_1", func(context.Context) (*User, error) {
-		return &User{ID: "u_1", Name: "Ada King"}, nil // your database write
+		return &User{ID: "u_1", Name: "Ada King"}, nil // your source of truth write
 	})
 	if errors.Is(err, smartcache.ErrCacheFailed) {
 		fmt.Println("saved, but the cache write failed")
@@ -157,7 +158,7 @@ func main() {
 
 	// Delete: the deleter runs first, then the cache entry is evicted.
 	outcome, err = users.DeleteByKey(ctx, "u_1", func(context.Context) error {
-		return nil // your database delete
+		return nil // your source of truth delete
 	})
 	if err != nil {
 		panic(err)
@@ -252,17 +253,32 @@ Each has a variant for a failed cache step: `LoadedNotCached`, `WrittenNotCached
 
 ## Cache failures
 
-The database or callback always runs first.
+The callback always runs first.
 If it fails, its error is returned alone and unchanged.
 
-A failure in the cache layer is different.
+A cache failure is different.
 The call returns an error that matches `smartcache.ErrCacheFailed` and wraps the cause.
 The callback already succeeded, so the returned value is still valid.
 
-The manager option `smartcache.WithTolerateCacheErrors()` changes this.
-It makes cache-layer failures return nil.
+The manager option `smartcache.WithTolerateCacheFailures()` changes this.
+It makes cache failures return nil.
 The value and the `Outcome` stay the same either way.
 [error-handling.md](error-handling.md) covers the full rules.
+
+## Clock and random source
+
+A `smartcache.Clock` supplies the current time through `Now() time.Time`.
+A `smartcache.RandomSource` supplies the jitter draw through `Float64() float64`.
+The defaults are `smartcache.SystemClock` and the operating system's secure random source (`crypto/rand`).
+
+Pass `smartcache.WithClock` to time Loader and Load-missing calls with your own clock.
+Pass `smartcache.WithRandomSource` to fix each jitter in a test.
+`NewManager` returns `ErrNilClock` or `ErrNilRandomSource` for a nil argument.
+
+`memstore.New(memstore.WithClock(clock))` expires entries by that clock.
+Without it, `memstore` uses `smartcache.SystemClock`.
+A fake clock then makes expiry tests deterministic.
+`memstore.WithClock` panics with `ErrNilClock` for a nil clock.
 
 ## Related
 

@@ -26,15 +26,15 @@ func (c nilWatchCodec) Marshal(v any) ([]byte, error) {
 // Unmarshal decodes b as JSON.
 func (c nilWatchCodec) Unmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
 
-// TestSetByKey_NilValue_RejectedBeforeCodec verifies that a nil value is an argument error, in both modes: the
+// TestR3_SetByKey_NilValue_RejectedBeforeCodec verifies that a nil value is an argument error, in both modes: the
 // codec never sees it, nothing is cached, and the next read goes to the loader.
-func TestSetByKey_NilValue_RejectedBeforeCodec(t *testing.T) {
+func TestR3_SetByKey_NilValue_RejectedBeforeCodec(t *testing.T) {
 	tests := []struct {
 		name string
 		opts []smartcache.ManagerOption
 	}{
 		{name: "default mode"},
-		{name: "tolerate mode", opts: []smartcache.ManagerOption{smartcache.WithTolerateCacheErrors()}},
+		{name: "tolerate mode", opts: []smartcache.ManagerOption{smartcache.WithTolerateCacheFailures()}},
 	}
 	for i := range tests {
 		tc := &tests[i]
@@ -131,14 +131,14 @@ func managerModes() []struct {
 		opts []smartcache.ManagerOption
 	}{
 		{name: "default mode"},
-		{name: "tolerate mode", opts: []smartcache.ManagerOption{smartcache.WithTolerateCacheErrors()}},
+		{name: "tolerate mode", opts: []smartcache.ManagerOption{smartcache.WithTolerateCacheFailures()}},
 	}
 }
 
-// TestGetByKey_LoaderReturnsNilValue_ErrNilValue verifies that a loader returning (nil, nil) is a contract
+// TestS11_GetByKey_LoaderReturnsNilValue_ErrNilValue verifies that a loader returning (nil, nil) is a contract
 // violation: the caller gets ErrNilValue (not ErrNotFound, not ErrCacheFailed), and nothing is cached, not even
 // a negative marker.
-func TestGetByKey_LoaderReturnsNilValue_ErrNilValue(t *testing.T) {
+func TestS11_GetByKey_LoaderReturnsNilValue_ErrNilValue(t *testing.T) {
 	for _, mode := range managerModes() {
 		t.Run(mode.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -174,9 +174,9 @@ func TestGetByKey_LoaderReturnsNilValue_ErrNilValue(t *testing.T) {
 	}
 }
 
-// TestGetManyByKey_LoadedNilValue verifies that a nil map entry returned by loadMissing is a contract violation
+// TestR3_GetManyByKey_LoadedNilValue verifies that a nil map entry returned by loadMissing is a contract violation
 // that returns ErrNilValue and caches nothing, while an absent key or a nil map is a normal not-found answer.
-func TestGetManyByKey_LoadedNilValue(t *testing.T) {
+func TestR3_GetManyByKey_LoadedNilValue(t *testing.T) {
 	tests := []struct {
 		name    string
 		loaded  map[string]*sample

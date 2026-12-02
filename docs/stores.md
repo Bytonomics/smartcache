@@ -5,8 +5,8 @@ title: "smartcache: Stores"
 
 # Stores
 
-A store is the backend that holds cached bytes.
-It is never your application database.
+A store is the key-value service that holds cached bytes.
+It is never your source of truth.
 `smartcache.Cache[T]` encodes and decodes your values, so a store only sees keys and bytes.
 
 This page shows how to pick a store, wire Redis, set a codec, and write your own store.
@@ -39,7 +39,7 @@ See [error-handling.md](error-handling.md).
 Treat keys as opaque strings.
 Many goroutines share one store, so make it safe for concurrent use.
 `memstore` copies bytes on `Set` and `Get`.
-Do the same if your backend shares memory.
+Do the same if your store shares memory.
 
 ## Optional interfaces
 
@@ -99,12 +99,12 @@ See [alias-groups.md](alias-groups.md) and [1-alias-cache-design.md](1-alias-cac
 ```go
 type AliasCacheStore interface {
 	CacheStore
-	AliasGroup(ns string, mode AliasMode) AliasOps
+	AliasGroup(namespace string, mode AliasMode) AliasOps
 }
 ```
 
 `AliasGroup` is a factory.
-It receives the cache namespace and the slot mode.
+It receives the namespace of the cache and the slot mode.
 It returns an `AliasOps` handle.
 The handle owns all key math for that cache.
 
@@ -142,9 +142,14 @@ It returns the number of records removed.
 
 ## memstore
 
-`memstore.New()` returns an in-process store.
+`memstore.New(opts ...memstore.Option)` returns an in-process store.
 Use it for tests and light use.
 It does not share entries between processes.
+
+`memstore.WithClock(clock)` sets the `smartcache.Clock` that stamps and checks expiry. The default is `smartcache.SystemClock`.
+Without it, `memstore` expires entries by the system clock.
+A nil clock panics with `smartcache.ErrNilClock`.
+Pass a fake clock in tests to expire entries without waiting.
 
 It implements `BatchCacheStore`, `PrefixCacheStore` and `AliasCacheStore`.
 Its alias handle implements `PrefixAliasOps`.

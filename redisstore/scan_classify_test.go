@@ -80,7 +80,7 @@ func TestClassifyScanError(t *testing.T) {
 }
 
 // TestClassifyScanError_DoesNotWrapTwice verifies that an error the classifier already tagged is returned
-// as it is, so a consumer that classifies again (or a wrapper that already did) does not stack a second
+// as it is, so a consumer that classifies again (or a KeyScanner that already did) does not stack a second
 // wrap.
 func TestClassifyScanError_DoesNotWrapTwice(t *testing.T) {
 	cases := []struct {
@@ -143,7 +143,7 @@ func TestScanNode_SingleNodeTextUnchanged(t *testing.T) {
 }
 
 // TestScanAll_SingleNodeWireErrorText runs ScanAll on a non-cluster client against a NOPERM reply and
-// pins the single-node text, so the real wire error is reachable through the wrapper.
+// pins the single-node text, so the real wire error is still reachable after classification.
 func TestScanAll_SingleNodeWireErrorText(t *testing.T) {
 	reply := "NOPERM this user has no permissions to run the 'scan' command"
 	err := wireScanError(t, errReply(reply))

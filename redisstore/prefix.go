@@ -10,7 +10,7 @@ import (
 	"github.com/Bytonomics/smartcache/internal/keyspace"
 )
 
-// evictByPrimaryPrefix evicts every record of ns whose primary key starts with pkPrefix. It finds the
+// evictByPrimaryPrefix evicts every record of namespace whose primary key starts with pkPrefix. It finds the
 // records by scanning both the value keys and the members keys, so a record whose value has already
 // expired but whose members hash remains is still cleaned up. Each record is then evicted through
 // evict, which is the strategy's own EvictByPrimary (the single-record cascade). Primaries are
@@ -20,7 +20,7 @@ import (
 func evictByPrimaryPrefix(
 	ctx context.Context,
 	sc KeyScanner,
-	ns string,
+	namespace string,
 	sharded bool,
 	pkPrefix string,
 	evict func(ctx context.Context, primary string) error,
@@ -29,7 +29,7 @@ func evictByPrimaryPrefix(
 	collect := func(m keyspace.Match, primaryOf func(string, string, bool) (string, bool)) error {
 		return classifyScanError(sc.ScanKeys(ctx, matchPattern(m), func(keys []string) error {
 			for _, key := range keys {
-				pk, found := primaryOf(ns, key, sharded)
+				pk, found := primaryOf(namespace, key, sharded)
 				if found && strings.HasPrefix(pk, pkPrefix) {
 					pks[pk] = struct{}{}
 				}
@@ -37,10 +37,10 @@ func evictByPrimaryPrefix(
 			return nil
 		}))
 	}
-	if err := collect(keyspace.ValueMatch(ns, pkPrefix, sharded), keyspace.PrimaryFromValueKey); err != nil {
+	if err := collect(keyspace.ValueMatch(namespace, pkPrefix, sharded), keyspace.PrimaryFromValueKey); err != nil {
 		return 0, err
 	}
-	if err := collect(keyspace.MembersMatch(ns, pkPrefix, sharded), keyspace.PrimaryFromMembersKey); err != nil {
+	if err := collect(keyspace.MembersMatch(namespace, pkPrefix, sharded), keyspace.PrimaryFromMembersKey); err != nil {
 		return 0, err
 	}
 	var (

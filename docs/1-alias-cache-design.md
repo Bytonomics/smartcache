@@ -25,7 +25,7 @@ Fixed terms. Each term has one meaning. The same term is used for the same thing
 | Term                 | Meaning                                                                                                         |
 | -------------------- | --------------------------------------------------------------------------------------------------------------- |
 | **entity**           | A registered `Cache[T]` — one type, one namespace. Example: the `user` cache.                                   |
-| **namespace** (`ns`) | The entity's resolved key prefix: its `Prefix` override, or the cache name. Example: `user`.                    |
+| **namespace** (`ns`) | The entity's resolved namespace: its `Namespace` override, or the cache name. Example: `user`.                  |
 | **primary key**      | The main identity of one cached record. Example: `5` (a user id).                                               |
 | **value key**        | The Redis key that holds the actual serialized value. Example: `bc::{user}::5`.                                   |
 | **alias**            | A secondary lookup key for the same record. Example: `email:foo@bar.com`.                                       |
@@ -235,7 +235,7 @@ type AliasOps interface {
 // process has no cluster slots, so both modes behave identically there — Section 13).
 type AliasCacheStore interface {
 	CacheStore
-	AliasGroup(ns string, mode AliasMode) AliasOps
+	AliasGroup(namespace string, mode AliasMode) AliasOps
 }
 ```
 
@@ -305,7 +305,7 @@ bc::memb::{user}::5                  -> { email: foo@bar.com, slug: ada }
 All four keys contain `{user}`, so all four hash to the same slot — one atomic Lua can touch
 every one of them.
 
-**Worked example, custom prefix** (`ns = user_custom_name`): identical shape —
+**Worked example, custom namespace** (`ns = user_custom_name`): identical shape —
 `bc::{user_custom_name}::5`, `bc::grp::{user_custom_name}::email::...`, `bc::memb::{user_custom_name}::5`.
 
 An `EvictByPrimary` for primary `5` therefore runs as **one** Lua on the `{user}` slot: `HGETALL`
@@ -342,7 +342,7 @@ time via `EntityOptions.AliasMode` (Section 9); it does not change afterward.
 
 #### Strategy seam: factory delegation
 
-`AliasCacheStore.AliasGroup(ns, mode)` (Section 5) returns the `AliasOps` handle bound to that
+`AliasCacheStore.AliasGroup(namespace, mode)` (Section 5) returns the `AliasOps` handle bound to that
 mode. `Cache[T]` holds that handle and delegates every grouped operation to it using logical
 identifiers — it never constructs an alias key itself, in either mode. `redisstore` ships two
 implementations, `colocatedOps` and `shardedOps`. `memstore` ships one mode-agnostic
@@ -749,7 +749,7 @@ is seen through every alias; one-per-field replacement and cross-primary steal c
 nothing; `GetByAlias` read-through rebuilds the group via `UniqueKeyed` on a miss
 (`TestAlias_GetByAlias_ReadThroughRebuild`); `SetAliased`; `GetManyByKey` over primary keys; a
 non-alias-group cache (`Register`) returns the "not an alias group" error
-(`TestAlias_NotAliasGroup_Errors`) — byte-for-byte regression guard for existing non-aliasing
+(`TestR10_Alias_NotAliasGroup_Errors`) — byte-for-byte regression guard for existing non-aliasing
 behavior; `RegisterAliasGroup` panics on a non-`AliasCacheStore` store and on a `T` that is not
 `UniqueKeyed`.
 - **`AliasOps` behavior** (`memstore/alias_test.go`, over `memstore`'s `memAliasOps`, both modes

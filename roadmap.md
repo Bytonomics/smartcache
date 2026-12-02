@@ -8,8 +8,8 @@ title: "smartcache Roadmap"
 A living record of what smartcache can do today and what is planned next.
 
 smartcache began as a small read-through cache and grew into a general-purpose
-caching layer. It reads through the cache. It writes and deletes in your database
-first, then in the cache. It caches one value under many lookup keys. It reports
+caching layer. It reads through the cache. It writes and deletes in your source of
+truth first, then in the cache. It caches one value under many lookup keys. It reports
 every cache failure in the same way. This document lists **features** (things you
 can use to build value) in the rough order they arrived, and the features still
 to come. It is updated as the library evolves.
@@ -41,8 +41,8 @@ The rules used to decide what to accept next.
 
 | Principle | What it means |
 |---|---|
-| Correct by default | The safe choice is automatic: bounded lifetime, delete-on-write, jittered expiry, and a database that always runs first. A cache failure is reported as `ErrCacheFailed`, or dropped when you tolerate it. It never turns a successful database write into a failed one. |
-| Bounded staleness, never permanent | A missed invalidation always self-heals within a window, which is why serve-stale is planned and write-behind (silent data-loss risk) is excluded. |
+| Correct by default | The safe choice is automatic: bounded lifetime, delete-on-write, jittered expiry, and a source of truth that always runs first. A cache failure is reported as `ErrCacheFailed`, or dropped when you tolerate it. It never turns a successful source-of-truth write into a failed one. |
+| Bounded staleness, never permanent | A missed eviction always self-heals within a window, which is why serve-stale is planned and write-behind (silent data-loss risk) is excluded. |
 | Small surface | New backends, compression, and encryption arrive as adapters, not as new core features. |
 
 ---
@@ -52,7 +52,7 @@ title links to its full description in [Feature details](#feature-details).
 
 ## Epic: Read-through cache — M1
 
-Shipped Aug 18, 2026. The starting point: a typed cache you read *through* to your own data source.
+Shipped Aug 18, 2026. The starting point: a typed cache you read *through* to your own source of truth.
 
 | # | Title | Description | Status | Tracker |
 | --- | --- | --- | --- | --- |
@@ -65,16 +65,16 @@ Shipped Aug 18, 2026. The starting point: a typed cache you read *through* to yo
 | M1.7 | **[Optional negative caching](#optional-negative-caching)** | Remember "not found" briefly. | Shipped | — |
 | M1.8 | **[Cache-stampede protection](#cache-stampede-protection)** | One load for a herd of misses. | Shipped | — |
 | M1.9 | **[Result reporting](#result-reporting)** | How each read, write or delete was served. | Shipped | — |
-| M1.10 | **[Delete-on-write invalidation](#delete-on-write-invalidation)** | Evict so the next read reloads. | Shipped | — |
+| M1.10 | **[Delete-on-write eviction](#delete-on-write-eviction)** | Evict so the next read reloads. | Shipped | — |
 | M1.11 | **[Runnable examples](#runnable-examples)** | End-to-end demos, both backends. | Shipped | — |
 
-## Epic: Database-first writes — M2
+## Epic: Source-of-truth-first writes — M2
 
-Shipped Aug 18, 2026. Writes persist through your database first, then update the cache.
+Shipped Aug 18, 2026. Writes persist through your source of truth first, then update the cache.
 
 | # | Title | Description | Status | Tracker |
 | --- | --- | --- | --- | --- |
-| M2.1 | **[Database-first writes](#database-first-writes)** | Persist via your writer, then cache. | Shipped | — |
+| M2.1 | **[Source-of-truth-first writes](#source-of-truth-first-writes)** | Persist via your Writer, then cache. | Shipped | — |
 | M2.2 | **[Direct cache warming](#direct-cache-warming)** | Cache a value you already hold. | Shipped | — |
 
 ## Epic: Advanced cache — M3
@@ -102,7 +102,7 @@ Shipped. Run your delete, then evict, in one call.
 
 | # | Title | Description | Status | Tracker |
 | --- | --- | --- | --- | --- |
-| M5.1 | **[Delete callbacks](#delete-callbacks)** | Delete via your deleter, then evict. | Shipped | — |
+| M5.1 | **[Delete callbacks](#delete-callbacks)** | Delete via your Deleter, then evict. | Shipped | — |
 
 ## Epic: Alias groups — M6
 
@@ -118,7 +118,7 @@ Shipped. Every method reports a failure in the same way, and bad arguments are n
 
 | # | Title | Description | Status | Tracker |
 | --- | --- | --- | --- | --- |
-| M7.1 | **[Database first, one failure rule](#database-first-one-failure-rule)** | Your callback runs first; a cache failure is tagged `ErrCacheFailed`. | Shipped | — |
+| M7.1 | **[Source of truth first, one failure rule](#source-of-truth-first-one-failure-rule)** | Your callback runs first; a cache failure is tagged `ErrCacheFailed`. | Shipped | — |
 | M7.2 | **[Explicit argument errors](#explicit-argument-errors)** | A nil value, a nil callback and a bad key prefix each get a clear error. | Shipped | — |
 | M7.3 | **[Refused SCAN is reported clearly](#refused-scan-is-reported-clearly)** | A Redis that refuses `SCAN` returns `ErrPrefixEvictNotSupported`. | Shipped | — |
 
@@ -128,7 +128,7 @@ Planned. Not built yet.
 
 | # | Title | Description | Status | Tracker |
 | --- | --- | --- | --- | --- |
-| P1.1 | **[Write-through caching](#write-through-caching)** | Update the cache first, then your database, with rollback. | Planned | — |
+| P1.1 | **[Write-through caching](#write-through-caching)** | Update the cache first, then your source of truth, with rollback. | Planned | — |
 
 ## Epic: Planned freshness and availability — P2
 
@@ -147,7 +147,7 @@ Planned. Not built yet.
 | --- | --- | --- | --- | --- |
 | P3.1 | **[Cross-instance stampede protection](#cross-instance-stampede-protection)** | One reload across the whole fleet. | Planned | — |
 | P3.2 | **[Two-level caching](#two-level-caching)** | In-process layer over the shared cache. | Planned | — |
-| P3.3 | **[Bulk invalidation by group](#bulk-invalidation-by-group)** | Evict a whole family in one call. | Planned | — |
+| P3.3 | **[Bulk eviction by group](#bulk-eviction-by-group)** | Evict a whole family in one call. | Planned | — |
 | P3.4 | **[Bloom-filter alias routing](#bloom-filter-alias-routing)** | Skip the Lua path for provably-non-aliased keys. | Planned | — |
 | P3.5 | **[Batch stampede protection](#batch-stampede-protection)** | Dedupe overlapping batch loads. | Planned | — |
 
@@ -185,7 +185,7 @@ Bugs and tasks that make existing behaviour more reliable. The GitHub issues hav
 
 | # | Title | Description | Status | Tracker |
 | --- | --- | --- | --- | --- |
-| #2 | **Singleflight can run the loader twice** | A caller that joins after the flight ended reloads; one test can fail. | Open | [#2](https://github.com/Bytonomics/smartcache/issues/2) Bug |
+| #2 | **Singleflight can run the Loader twice** | A caller that joins after the flight ended reloads; one test can fail. | Open | [#2](https://github.com/Bytonomics/smartcache/issues/2) Bug |
 
 ---
 
@@ -195,7 +195,7 @@ Bugs and tasks that make existing behaviour more reliable. The GitHub issues hav
 Cache any value type directly. The cache is generic over your type, so reads and writes return your type with no `interface{}` and no manual casts. One cache instance holds one type.
 
 ### Read-through reads
-On a miss, the loader you pass runs, its result is stored, and the value is returned. Later reads for the same key are served from the cache and never call your loader. That is the whole point of a read-through cache: repeat reads for a hot key stop touching your database.
+On a miss, the Loader you pass runs, its result is stored, and the value is returned. Later reads for the same key are served from the cache and never call your Loader. That is the whole point of a read-through cache: repeat reads for a hot key stop touching your source of truth.
 
 ### Bring-your-own backend
 The cache talks to a small backend interface, not a concrete store. An in-memory store and a Redis store ship in the box. Any other store (an LRU library, a managed cache service, or a test fake) works by implementing the same interface. Swapping the backend never changes a call site.
@@ -204,16 +204,16 @@ The cache talks to a small backend interface, not a concrete store. An in-memory
 The cache owns turning your value into bytes and back. JSON is the default. You can supply your own encoding, for speed, size, or a specific format, without touching call sites.
 
 ### Per-cache key namespacing
-Each cache can carry a key prefix, so two caches that both use the id "42" never collide inside a shared backend.
+Each Cache carries a Namespace, so two Caches that both use the id "42" never collide inside a shared backend.
 
 ### Required expiry backstop
-Every entry gets a bounded lifetime by default. A missed or failed invalidation can therefore only leave data stale for a known window, never forever. You can opt into never-expire explicitly when a value truly never changes.
+Every entry gets a bounded lifetime by default. A missed or failed eviction can therefore only leave data stale for a known window, never forever. You can opt into never-expire explicitly when a value truly never changes.
 
 ### Optional negative caching
-Briefly remember a "not found" result. Repeated look-ups of a bad, missing, or cross-tenant id are then answered from the cache instead of hitting your database every time. This defends against cache-penetration load. Off by default; activates only when you set a negative lifetime.
+Briefly remember a "not found" result. Repeated look-ups of a bad, missing, or cross-tenant id are then answered from the cache instead of hitting your source of truth every time. This defends against cache-penetration load. Off by default; activates only when you set a negative lifetime.
 
 ### Cache-stampede protection
-When many requests miss the same cold key at the same instant, only one runs the loader; the rest wait and share that one result, instead of a herd of identical loads hitting your database at once. On by default; can be turned off.
+When many requests miss the same cold key at the same instant, only one runs the Loader; the rest wait and share that one result, instead of a herd of identical loads hitting your source of truth at once. On by default; can be turned off.
 
 ### Result reporting
 Every read, write and delete reports an `Outcome` that says how it was served. You meter hit-rate and alarm on failures with this signal. The library never logs on its own. These are all the outcomes:
@@ -221,36 +221,36 @@ Every read, write and delete reports an `Outcome` that says how it was served. Y
 | Outcome | Returned by | Meaning |
 |---|---|---|
 | `Hit` | reads | Served from the cache. |
-| `Loaded` | reads | The cache missed, your loader ran, and the value was cached. A fresh "not found" from the loader also reports `Loaded`. |
-| `LoadedNotCached` | reads | Your loader ran, but writing the value to the cache failed. The value is still returned. |
+| `Loaded` | reads | The cache missed, your Loader ran, and the value was cached. A fresh "not found" from the Loader also reports `Loaded`. |
+| `LoadedNotCached` | reads | Your Loader ran, but writing the value to the cache failed. The value is still returned. |
 | `NegativeHit` | reads | Served from a cached "not found" marker. |
-| `Written` | writes | Your writer succeeded and its value was cached. |
-| `WrittenNotCached` | writes | Your writer succeeded, but writing the value to the cache failed. The value is still returned. |
-| `Deleted` | deletes | Your deleter succeeded and the cache entry was evicted. |
-| `DeletedNotEvicted` | deletes | Your deleter succeeded, but the eviction failed. The stale entry expires with its TTL. |
+| `Written` | writes | Your Writer succeeded and its value was cached. |
+| `WrittenNotCached` | writes | Your Writer succeeded, but writing the value to the cache failed. The value is still returned. |
+| `Deleted` | deletes | Your Deleter succeeded and the cache entry was evicted. |
+| `DeletedNotEvicted` | deletes | Your Deleter succeeded, but the eviction failed. The stale entry expires with its TTL. |
 
 `GetManyByKey` returns no `Outcome`. It reports cache failures through its error.
 
-### Delete-on-write invalidation
+### Delete-on-write eviction
 Evict a key, or a small set of keys, so the next read reloads fresh data. This is delete-on-write: remove, don't overwrite. It avoids the stale-set race that update-in-place caches suffer. The eviction methods are `EvictByKey`, `EvictManyByKey` and `Evict`, plus `EvictByKeyPrefix` and `EvictByAlias` below.
 
 ### Runnable examples
 End-to-end example programs for both the in-memory and Redis backends, showing every method with commentary on why each step behaves as it does.
 
-### Database-first writes
-`PutByKey`, `Put` and `PutAliased` write to your database first and then to the cache. They persist the value through your own writer function, then cache exactly the value the writer returned. A read right after is served from the cache with no round trip. Concurrent writes are never coalesced: two writes to the same key are two real writes, never silently dropped. If the writer fails, its error is returned and the cache is untouched. This is not write-through, which would update the cache first. The name used to be "write-through"; [Write-through caching](#write-through-caching) is now a separate planned feature.
+### Source-of-truth-first writes
+`PutByKey`, `Put` and `PutAliased` write to your source of truth first and then to the cache. They persist the value through your own Writer, then cache exactly the value the Writer returned. A read right after is served from the cache with no round trip. Concurrent writes are never coalesced: two writes to the same key are two real writes, never silently dropped. If the Writer fails, its error is returned and the cache is untouched. This is not write-through, which would update the cache first. The name used to be "write-through"; [Write-through caching](#write-through-caching) is now a separate planned feature.
 
 ### Direct cache warming
-Place a value you already hold straight into the cache, for when your own code already did the real write and only needs the cache updated to match. `SetByKey` takes the key you pass. `Set` derives the key from the value's `CacheUniqueKey()`. `SetAliased` caches the value under a primary key and registers an alias in an alias group. None of them runs a writer. A nil value returns `ErrNilValue` and caches nothing.
+Place a value you already hold straight into the cache, for when your own code already did the real write and only needs the cache updated to match. `SetByKey` takes the key you pass. `Set` derives the key from the value's `CacheUniqueKey()`. `SetAliased` caches the value under a primary key and registers an alias in an alias group. None of them runs a Writer. A nil value returns `ErrNilValue` and caches nothing.
 
 ### Central cache manager with named caches
 A manager holds the backend, a set of default options, and (optionally) a metrics exporter. You register one named cache per entity type against it; each inherits the manager's defaults and overrides only what it needs. One place owns caching configuration for a whole application.
 
 ### Batch read-through
-Look up many keys in one call. Keys already cached are served directly; every key that misses is collected and loaded in a single call to your batch loader, then each result is cached. It uses the backend's bulk read when the backend has one, and falls back to per-key reads otherwise. Keys that do not exist are omitted from the result.
+Look up many keys in one call. Keys already cached are served directly; every key that misses is collected and loaded in a single call to your Load-missing function, then each result is cached. It uses the backend's bulk read when the backend has one, and falls back to per-key reads otherwise. Keys that do not exist are omitted from the result.
 
 ### Anti-synchronized-expiry (TTL jitter)
-Each entry's lifetime is shortened by a small random amount by default. A batch of keys written together therefore does not all expire at the same instant, which prevents a synchronized mass-expiry that would stampede your database. It is downward-only (a jittered key never lives longer than its configured lifetime), on by default, tunable, and can be turned off per cache.
+Each entry's lifetime is shortened by a small random amount by default. A batch of keys written together therefore does not all expire at the same instant, which prevents a synchronized mass-expiry that would stampede your source of truth. It is downward-only (a jittered key never lives longer than its configured lifetime), on by default, tunable, and can be turned off per cache.
 
 ### Built-in metrics export
 Point a manager at an OpenTelemetry endpoint with `WithOTLP` and it exports per-cache metrics in the background, with no manual wiring and no logging. Each metric is named `smartcache.<name>.<event>` and carries no key-level attributes. Caches without metrics configured pay nothing. These are all the metrics:
@@ -261,36 +261,36 @@ Point a manager at an OpenTelemetry endpoint with `WithOTLP` and it exports per-
 | `loaded` | counter | Reads that loaded and cached a value. |
 | `loaded_not_cached` | counter | Reads that loaded a value but could not cache it. |
 | `negative_hit` | counter | Reads served from a cached "not found". |
-| `load_error` | counter | Loader failures other than `ErrNotFound`, and loaders that returned no value. |
+| `load_error` | counter | Loader failures other than `ErrNotFound`, and Loaders that returned no value. |
 | `load_shared` | counter | Callers whose cold load was shared with another caller by stampede protection. |
 | `written` | counter | Writes that were cached. |
 | `written_not_cached` | counter | Writes that succeeded but were not cached. |
 | `deleted` | counter | Deletes whose cache entry was evicted. |
 | `deleted_not_evicted` | counter | Deletes whose eviction failed. |
 | `evict` | counter | Entries evicted or requested for eviction. |
-| `load_latency` | histogram, seconds | The duration of each loader call. |
+| `load_latency` | histogram, seconds | The duration of each Loader call. |
 
 ### Bulk delete by key prefix
-`EvictByKeyPrefix` deletes every entry of a cache whose key starts with a given prefix, in one call. An example is everything cached for one tenant when its keys are built as `<tenantID>::<id>`. It works for plain caches and for alias-group caches (where the prefix applies to the primary key and each record is removed together with its members hash and alias pointers). The prefix is literal. An empty prefix is rejected, a prefix containing the wildcard '*' is rejected, and a store without the capability reports that it is unsupported. `DeleteByKeyPrefix` runs your deleter first and then does the same eviction ([Delete callbacks](#delete-callbacks)). `memstore` and `redisstore` both implement it; on Redis it uses `SCAN` and one `DEL` per key, so it is meant for rare bulk operations such as erasing a tenant, not for the request hot path. The eviction counter grows by the number of entries removed.
+`EvictByKeyPrefix` deletes every entry of a cache whose key starts with a given prefix, in one call. An example is everything cached for one tenant when its keys are built as `<tenantID>::<id>`. It works for plain caches and for alias-group caches (where the prefix applies to the primary key and each record is removed together with its members hash and alias pointers). The prefix is literal. An empty prefix is rejected, a prefix containing the wildcard '*' is rejected, and a store without the capability reports that it is unsupported. `DeleteByKeyPrefix` runs your Deleter first and then does the same eviction ([Delete callbacks](#delete-callbacks)). `memstore` and `redisstore` both implement it; on Redis it uses `SCAN` and one `DEL` per key, so it is meant for rare bulk operations such as erasing a tenant, not for the request hot path. The eviction counter grows by the number of entries removed.
 
 ### Delete callbacks
-Pass a deleter that removes the row from your source of truth. smartcache runs it first, then evicts. A failed delete evicts nothing, so live rows stay cached. These methods exist:
+Pass a Deleter that removes the row from your source of truth. smartcache runs it first, then evicts. A failed delete evicts nothing, so live rows stay cached. These methods exist:
 
 | Method | Deletes and evicts |
 |---|---|
 | `DeleteByKey` | One key. |
-| `Delete` | The key derived from the value's `CacheUniqueKey()`. It derives the key before the deleter runs, so a committed delete is never left without an eviction. |
+| `Delete` | The key derived from the value's `CacheUniqueKey()`. It derives the key before the Deleter runs, so a committed delete is never left without an eviction. |
 | `DeleteManyByKey` | The keys your `KeysDeleter` returns. |
 | `DeleteByAlias` | An alias-group record and all its aliases. |
 | `DeleteByKeyPrefix` | Every entry under a key prefix. It returns the count removed. |
 
-Each method returns one of two outcomes. `Deleted` means the deleter succeeded and the entry was evicted. `DeletedNotEvicted` means the deleter succeeded but the eviction failed, and the stale entry expires with its TTL. A deleter error is returned alone and nothing is evicted.
+Each method returns one of two outcomes. `Deleted` means the Deleter succeeded and the entry was evicted. `DeletedNotEvicted` means the Deleter succeeded but the eviction failed, and the stale entry expires with its TTL. A Deleter error is returned alone and nothing is evicted.
 
 ### Alias-based multi-key caching
-A record is often reachable by more than one key (a user by id, email, and slug). Without help, a caller writes and invalidates every key by hand, and one missed key serves stale data. An alias group caches one value under many lookup keys, and the library keeps them consistent.
+A record is often reachable by more than one key (a user by id, email, and slug). Without help, a caller writes and evicts every key by hand, and one missed key serves stale data. An alias group caches one value under many lookup keys, and the library keeps them consistent.
 
 - **Opt-in.** Create the cache with `RegisterAliasGroup`. The value type must implement `UniqueKeyed` (`CacheUniqueKey() string`), which names the primary key.
-- **Methods.** `GetByAlias` reads through an alias. `PutAliased` runs your writer, then caches the value and registers an alias. `SetAliased` does the same for a value you already hold. `EvictByAlias` evicts the record and all its aliases. `DeleteByAlias` runs your deleter first, then does the same eviction.
+- **Methods.** `GetByAlias` reads through an alias. `PutAliased` runs your Writer, then caches the value and registers an alias. `SetAliased` does the same for a value you already hold. `EvictByAlias` evicts the record and all its aliases. `DeleteByAlias` runs your Deleter first, then does the same eviction.
 - **Layout.** The value is stored once, at the primary key. Each alias is a small pointer to the primary key. A members index (a hash on Redis, one per primary key) lists every alias of the record. A record holds one value per alias field.
 - **One TTL.** Every key of a record shares one jittered TTL, computed once per write.
 - **Delete by any key.** `EvictByAlias`, and `EvictByKey` or `Evict` on an alias group, remove the whole record with every alias.
@@ -299,20 +299,20 @@ A record is often reachable by more than one key (a user by id, email, and slug)
 
 See [Alias groups](docs/alias-groups.md) for the how-to and [the alias design](docs/1-alias-cache-design.md) for the key layout and trade-offs.
 
-### Database first, one failure rule
-Your callback (loader, writer or deleter) always runs first. One rule then decides what a method returns:
+### Source of truth first, one failure rule
+Your callback (Loader, Writer or Deleter) always runs first. One rule then decides what a method returns:
 
 1. A callback error is returned alone and unchanged. It never matches `ErrCacheFailed`. The one exception is `GetManyByKey`, which adds context with `%w`.
 2. A cache-layer failure is returned as an error that matches `ErrCacheFailed` and wraps the real cause. It comes together with the valid result. The text names the failed step, for example `smartcache: cache layer failed: write: <cause>`.
 3. So if `errors.Is(err, ErrCacheFailed)` is true, your callback succeeded and the returned value is valid. For a delete, the row is gone.
-4. `WithTolerateCacheErrors()` turns every cache-layer failure into `nil`. It applies to every cache of the manager. The value and the `Outcome` do not change, and callback errors and argument errors are still returned.
+4. `WithTolerateCacheFailures()` turns every cache-layer failure into `nil`. It applies to every cache of the manager. The value and the `Outcome` do not change, and callback errors and argument errors are still returned.
 
-A successful database write is therefore never lost to a cache failure, and a cache failure is never hidden unless you ask for that. A callback must not return an error that wraps `ErrCacheFailed`, because it would be returned unchanged. The library never logs. See [Error handling](docs/error-handling.md).
+A successful source-of-truth write is therefore never lost to a cache failure, and a cache failure is never hidden unless you ask for that. A callback must not return an error that wraps `ErrCacheFailed`, because it would be returned unchanged. The library never logs. See [Error handling](docs/error-handling.md).
 
 ### Explicit argument errors
-A bug in the calling code gets a named error. These errors are returned before any database or cache work. They never match `ErrCacheFailed`, and `WithTolerateCacheErrors()` does not hide them.
+A bug in the calling code gets a named error. These errors are returned before any source-of-truth or cache work. They never match `ErrCacheFailed`, and `WithTolerateCacheFailures()` does not hide them.
 
-- **Nil value.** `ErrNilValue` is returned when you pass a nil value, or when a loader or writer returns `(nil, nil)`. Nothing is cached. A missing row is signalled with `ErrNotFound`, never with nil.
+- **Nil value.** `ErrNilValue` is returned when you pass a nil value, or when a Loader or Writer returns `(nil, nil)`. Nothing is cached. A missing row is signalled with `ErrNotFound`, never with nil.
 - **Nil callback.** Every callback argument is checked: `loader`, `loadMissing`, `writer`, `deleter` and `keysDeleter`. The error wraps the single sentinel `ErrNilCallback` and names the argument and the method. The text is `smartcache: nil callback: <argument> passed to <Method>`, for example `smartcache: nil callback: loader passed to GetByKey`. This check runs first, before every other argument check, and before the `GetManyByKey` empty-keys shortcut.
 - **Other argument errors.** `ErrNotAliasGroup` (an alias method on a plain cache), `ErrNotUniqueKeyed` (a value-derived method on a type that is not `UniqueKeyed`, or with an empty key), `ErrEmptyKeyPrefix` and `ErrWildcardKeyPrefix`.
 
@@ -321,19 +321,19 @@ A bug in the calling code gets a named error. These errors are returned before a
 ### Refused SCAN is reported clearly
 Prefix eviction on Redis scans keys with `SCAN`. Two failures mean the connection cannot scan at all: the server refuses the command (`NOPERM`), or a proxy rejects it (`unknown command 'scan'`). `redisstore` returns both as `ErrPrefixEvictNotSupported` and keeps the original error reachable with `errors.Is`. Any other `SCAN` error, such as a timeout or a node that is down, stays a plain cache failure. A `KeyScanner` you wrote yourself gets the same rule. On a Redis Cluster, the scan error names the failing node: `redisstore: scan node <addr>: <cause>`.
 
-`EvictByKeyPrefix` returns the unsupported error bare. It does not match `ErrCacheFailed`, and tolerating cache errors does not hide it. `DeleteByKeyPrefix` runs your deleter first, so the row is already gone. It returns `DeletedNotEvicted` with an error that matches both `ErrPrefixEvictNotSupported` and `ErrCacheFailed`. Use `errors.Is(err, ErrPrefixEvictNotSupported)` to tell "fix the Redis ACL or the proxy" from "retry later".
+`EvictByKeyPrefix` returns the unsupported error bare. It does not match `ErrCacheFailed`, and tolerating cache failures does not hide it. `DeleteByKeyPrefix` runs your Deleter first, so the row is already gone. It returns `DeletedNotEvicted` with an error that matches both `ErrPrefixEvictNotSupported` and `ErrCacheFailed`. Use `errors.Is(err, ErrPrefixEvictNotSupported)` to tell "fix the Redis ACL or the proxy" from "retry later".
 
 ### Write-through caching
 Still being designed. Nothing is built, and there is no date.
 
-Problem: smartcache writes to your database first and then to the cache, so for a short time after a commit the cache can still hold the old value. Some callers want the cache updated first. This would update the cache, then run your writer, and roll the cache back if the writer fails. Value: the cache holds the new value as early as possible, and a failed write does not leave its value behind.
+Problem: smartcache writes to your source of truth first and then to the cache, so for a short time after a commit the cache can still hold the old value. Some callers want the cache updated first. This would update the cache, then run your Writer, and roll the cache back if the Writer fails. Value: the cache holds the new value as early as possible, and a failed write does not leave its value behind.
 
 Open design points:
 
-1. **Input before the writer.** The cache would hold the caller's input before the writer runs. Today it holds exactly what the writer returned, including any field your database sets (an id, a timestamp). The two can differ.
-2. **A failed writer.** The cache would need an eviction when the writer fails. It is open what happens when that eviction also fails, because the cache would then keep a value the database never accepted until its TTL ends.
-3. **A reader in between.** A reader could see a value that the database may still reject.
-4. **Fit with the database-first rule.** Every method today runs your callback first, and a callback error is returned alone and never matches `ErrCacheFailed`. Cache-first writes break that order, so the failure rule needs an extension for them.
+1. **Input before the Writer.** The cache would hold the caller's input before the Writer runs. Today it holds exactly what the Writer returned, including any field your source of truth sets (an id, a timestamp). The two can differ.
+2. **A failed Writer.** The cache would need an eviction when the Writer fails. It is open what happens when that eviction also fails, because the cache would then keep a value the source of truth never accepted until its TTL ends.
+3. **A reader in between.** A reader could see a value that the source of truth may still reject.
+4. **Fit with the source-of-truth-first rule.** Every method today runs your callback first, and a callback error is returned alone and never matches `ErrCacheFailed`. Cache-first writes break that order, so the failure rule needs an extension for them.
 
 ### Serve-stale-while-refreshing
 Problem: when an entry expires, the next reader waits for a fresh load (a latency spike), and if the source is down the read fails. This gives an entry a soft and a hard expiry: past the soft expiry the value is stale-but-usable, so return it at once and refresh in the background. Only past the hard expiry is it gone. If a refresh fails, keep serving the last good value. Value: no latency spike at expiry, and reads survive a brief source outage.
@@ -342,13 +342,13 @@ Problem: when an entry expires, the next reader waits for a fresh load (a latenc
 Problem: a hot key expires and the first reader after it pays the full reload cost. This refreshes a hot key shortly before it expires, on a schedule or probabilistically as expiry nears. Value: a hot key never actually goes cold. Contrast with serve-stale: this refreshes before expiry (never stale); serve-stale refreshes after expiry (stale meanwhile).
 
 ### Cross-instance stampede protection
-Problem: today's stampede protection dedupes loads within one process, so with N instances each can still reload the same cold key, so N loads hit the database. This adds a distributed lock so only one instance across the fleet recomputes; the rest wait or serve stale. Value: caps database load at about one reload per cold key fleet-wide.
+Problem: today's stampede protection dedupes loads within one process, so with N instances each can still reload the same cold key, so N loads hit the source of truth. This adds a distributed lock so only one instance across the fleet recomputes; the rest wait or serve stale. Value: caps source-of-truth load at about one reload per cold key fleet-wide.
 
 ### Two-level caching
-Problem: even a Redis hit costs a network round-trip. This puts a small in-process cache in front of the shared cache: reads check the in-process layer first and fall through on a miss. It needs an in-process invalidation plan: a short local lifetime, or a notify-on-write signal. Value: cuts round-trips and latency for very hot keys and offloads the shared cache.
+Problem: even a Redis hit costs a network round-trip. This puts a small in-process cache in front of the shared cache: reads check the in-process layer first and fall through on a miss. It needs an in-process eviction plan: a short local lifetime, or a notify-on-write signal. Value: cuts round-trips and latency for very hot keys and offloads the shared cache.
 
-### Bulk invalidation by group
-Problem: sometimes you must invalidate many related keys at once, such as everything for a tenant, or all of a user's data when their membership changes. Today you would evict each key individually. This tags keys with a group and evicts the whole group in one call (via a per-tag key set, or a versioned prefix). Value: one call invalidates a whole family, which is what a tenant/permission fan-out needs for correctness. Prefix eviction ([Bulk delete by key prefix](#bulk-delete-by-key-prefix)) already covers the bulk case where the related keys share a key prefix; tag-based groups, for families that share no prefix, remain planned.
+### Bulk eviction by group
+Problem: sometimes you must evict many related keys at once, such as everything for a tenant, or all of a user's data when their membership changes. Today you would evict each key individually. This tags keys with a group and evicts the whole group in one call (via a per-tag key set, or a versioned prefix). Value: one call evicts a whole family, which is what a tenant/permission fan-out needs for correctness. Prefix eviction ([Bulk delete by key prefix](#bulk-delete-by-key-prefix)) already covers the bulk case where the related keys share a key prefix; tag-based groups, for families that share no prefix, remain planned.
 
 ### Batch stampede protection
 Problem: batch read-through does not dedupe across concurrent batch calls, so two overlapping batch look-ups each load the overlap. This extends the one-load-per-key idea to batches, so an id is loaded once even across concurrent batch calls. Value: the same stampede protection for batch reads that single-key reads already have.
@@ -363,7 +363,7 @@ Problem: the shipped in-memory store is unbounded. That is fine for tests, but u
 Problem: if the cache backend is slow or down, every request still tries it, adding latency and piling onto a struggling backend. A circuit breaker opens after repeated failures. It skips the cache and goes straight to the source for a cool-down window, then probes to recover. Value: a degraded cache backend stops dragging request latency down.
 
 ### Cache warming
-Problem: right after a restart or deploy the cache is empty, so the first wave of requests all miss and hit the database. This preloads known-hot keys at start-up (or on a schedule) so the cache is warm before traffic arrives. Value: avoids the cold-start miss storm.
+Problem: right after a restart or deploy the cache is empty, so the first wave of requests all miss and hit the source of truth. This preloads known-hot keys at start-up (or on a schedule) so the cache is warm before traffic arrives. Value: avoids the cold-start miss storm.
 
 ### More metrics outputs
 Problem: metrics today go out via OTLP push; some environments scrape (pull), and some want to tie a slow load back to a request trace. This adds a pull-based scrape endpoint alongside push, and links a cache metric to the trace that produced it. Value: fits pull-based monitoring stacks and speeds up debugging.

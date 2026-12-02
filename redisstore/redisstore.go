@@ -61,11 +61,11 @@ func New(conn RedisConn) smartcache.CacheStore {
 // AliasGroup returns the alias strategy for the namespace and slot mode: colocatedOps for AliasColocated
 // (single-slot atomic Lua) or shardedOps for AliasSharded (distributed, read-repair). Both implement
 // smartcache.PrefixAliasOps.
-func (s *store) AliasGroup(ns string, mode smartcache.AliasMode) smartcache.AliasOps {
+func (s *store) AliasGroup(namespace string, mode smartcache.AliasMode) smartcache.AliasOps {
 	if mode == smartcache.AliasSharded {
-		return &shardedOps{conn: s.conn, ns: ns, scanner: s.scanner}
+		return &shardedOps{conn: s.conn, namespace: namespace, scanner: s.scanner}
 	}
-	return &colocatedOps{conn: s.conn, ns: ns, scanner: s.scanner}
+	return &colocatedOps{conn: s.conn, namespace: namespace, scanner: s.scanner}
 }
 
 func (s *store) Get(ctx context.Context, key string) ([]byte, error) {

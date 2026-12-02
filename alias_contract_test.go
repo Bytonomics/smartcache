@@ -107,8 +107,8 @@ func TestGetManyByKey_AliasCacheReadsKeyByKey(t *testing.T) {
 	}
 }
 
-// TestGetByAlias_PlainCacheOutcomeIsHit checks the placeholder outcome GetByAlias returns with ErrNotAliasGroup.
-func TestGetByAlias_PlainCacheOutcomeIsHit(t *testing.T) {
+// TestS8_GetByAlias_PlainCacheOutcomeIsHit checks the placeholder outcome GetByAlias returns with ErrNotAliasGroup.
+func TestS8_GetByAlias_PlainCacheOutcomeIsHit(t *testing.T) {
 	c := newMemCache[aliasUser](t, &smartcache.EntityOptions{TTL: ptr(time.Minute)})
 	got, outcome, err := c.GetByAlias(context.Background(), smartcache.AliasRef{Field: "email", Value: "x"}, failLoaderUser(t))
 	if !errors.Is(err, smartcache.ErrNotAliasGroup) || outcome != smartcache.Hit || got != nil {

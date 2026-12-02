@@ -38,7 +38,7 @@ type User struct {
 // CacheUniqueKey makes *User a smartcache.UniqueKeyed. Put and Set need it.
 func (u *User) CacheUniqueKey() string { return u.ID }
 
-// db stands in for your database.
+// db stands in for your source of truth.
 var db = map[string]*User{}
 
 // newUsers registers a cache with a one hour TTL.
@@ -91,7 +91,7 @@ Radia Perlman Hit
 true
 ```
 
-## Write to your database first with PutByKey
+## Write to the source of truth first with PutByKey
 
 The signature is:
 
@@ -161,19 +161,19 @@ Two `smartcache.Outcome` values apply to writes.
 | Writer returns `(nil, nil)` | nil | `Written` (no meaning) | `ErrNilValue` |
 | Writer is nil | nil | `Written` (no meaning) | `ErrNilCallback` |
 
-The database or writer always runs first. When it fails, its error is returned alone. A writer error never matches `ErrCacheFailed`.
+The writer always runs first. When it fails, its error is returned alone. A writer error never matches `ErrCacheFailed`.
 
 When caching fails after a successful write, smartcache returns the value with `WrittenNotCached`. The error matches `ErrCacheFailed` and wraps the cause. Check the error before the outcome, since the outcome has no meaning when the writer fails.
 
 A failed cache update can leave an older entry in place. Call `EvictByKey` to remove it, or wait for the TTL. [deleting.md](deleting.md) covers eviction.
 
-Set `smartcache.WithTolerateCacheErrors()` on the manager to turn cache-layer errors into nil. The value and outcome stay the same. [configuration.md](configuration.md) covers manager options.
+Set `smartcache.WithTolerateCacheFailures()` on the manager to turn cache failures into nil. The value and outcome stay the same. [configuration.md](configuration.md) covers manager options.
 
 ### Writes are never deduplicated
 
 Reads share one loader call through singleflight. Writes never do. Two concurrent `PutByKey` calls for the same key run two writers. Sharing one would drop a write and lose data.
 
-## Write to your database first with Put
+## Write to the source of truth first with Put
 
 `Put` is the value-derived form of `PutByKey`.
 
@@ -200,11 +200,11 @@ func createUserDerived(ctx context.Context, users *smartcache.Cache[User], name 
 
 A nil writer returns `ErrNilCallback`, the same as `PutByKey`. `Put` returns the same results as `PutByKey`, with one addition. The key can fail after the write has committed. This happens when `T` does not implement `smartcache.UniqueKeyed`, or when `CacheUniqueKey()` returns an empty string.
 
-In that case `Put` returns the value with `WrittenNotCached`. The error matches both `ErrCacheFailed` and `ErrNotUniqueKeyed`. With `WithTolerateCacheErrors`, this error becomes nil, so watch the outcome in that mode.
+In that case `Put` returns the value with `WrittenNotCached`. The error matches both `ErrCacheFailed` and `ErrNotUniqueKeyed`. With `WithTolerateCacheFailures`, this error becomes nil, so watch the outcome in that mode.
 
 ## Update only the cache with SetByKey and Set
 
-`SetByKey` and `Set` update the cache and never call your database. Use them when your own code already wrote the row and you want the cache to match.
+`SetByKey` and `Set` update the cache and never call the source of truth. Use them when your own code already wrote the row and you want the cache to match.
 
 ```go
 func (c *Cache[T]) SetByKey(ctx context.Context, key string, val *T) error
@@ -229,7 +229,7 @@ func warm(ctx context.Context, users *smartcache.Cache[User], user *User) error 
 The rules are:
 
 1. A nil value returns `ErrNilValue`. Nothing is cached.
-2. A cache failure returns an error that matches `ErrCacheFailed`. With `WithTolerateCacheErrors` it returns nil.
+2. A cache failure returns an error that matches `ErrCacheFailed`. With `WithTolerateCacheFailures` it returns nil.
 3. `Set` also returns `ErrNotUniqueKeyed` when `T` has no unique key or the key is empty. This error does not match `ErrCacheFailed`.
 4. The new value replaces any entry under the key, including a cached not-found marker.
 
@@ -247,7 +247,7 @@ func (c *Cache[T]) SetAliased(ctx context.Context, primaryKey string, alias smar
 `SetAliased` is `SetByKey` plus one alias. It never calls a writer.
 
 ```go
-// saveByEmail saves to your database, then to an alias-group cache registered with smartcache.RegisterAliasGroup.
+// saveByEmail saves to your source of truth, then to an alias-group cache registered with smartcache.RegisterAliasGroup.
 func saveByEmail(ctx context.Context, accounts *smartcache.Cache[User], user *User) (*User, error) {
 	ref := smartcache.AliasRef{Field: "email", Value: user.Email}
 	saved, _, err := accounts.PutAliased(ctx, user.ID, ref, func(context.Context) (*User, error) {
@@ -310,11 +310,11 @@ func setUnkeyed(ctx context.Context, mgr *smartcache.Manager) error {
 
 There is no value-derived read. A read needs the key before it can load, so use `GetByKey` or `GetByAlias`. [reading.md](reading.md) covers both.
 
-## Through the source of truth or cache only
+## Through operation or cache-only operation
 
-Each write and delete has a pair. One method runs your callback first. The other touches only the cache.
+Each write and delete has a pair. One method is a Through operation: it runs your callback first. The other is a cache-only operation: it touches only the cache.
 
-| Through the source of truth (callback, then cache) | Cache only |
+| Through operation (callback, then cache) | Cache-only operation |
 |---|---|
 | `PutByKey(key, writer)` | `SetByKey(key, val)` |
 | `Put(writer)` | `Set(val)` |
@@ -325,7 +325,8 @@ Each write and delete has a pair. One method runs your callback first. The other
 | `DeleteByKeyPrefix(prefix, deleter)` | `EvictByKeyPrefix(prefix)` |
 | `DeleteByAlias(alias, deleter)` | `EvictByAlias(alias)` |
 
-Use the first column when smartcache should run the change on your database. The callback runs first, so the cache changes only after the database change succeeds.
+Use the first column to run the change on your source of truth.
+The callback runs first, so the cache changes only after it succeeds.
 
 Use the second column when your own code already changed the database, or when you only want to refresh or drop a cache entry.
 

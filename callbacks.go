@@ -2,17 +2,17 @@ package smartcache
 
 import (
 	"context"
-	"time"
 )
 
-// This file is the only place that calls the caller's callbacks: the loader, the writer, the deleter, the keys
-// deleter, and the batch loader. Each helper returns the callback's result and error unchanged.
+// This file is the only place that calls the Callbacks: the Loader, the Writer, the Deleter, the Keys deleter, and the
+// Load-missing function. Each helper returns the Callback's result and error unchanged.
 
 // runLoader calls loader and records its latency.
 func (c *Cache[T]) runLoader(ctx context.Context, loader Loader[T]) (*T, error) {
-	start := time.Now()
+	start := c.clock.Now()
 	val, err := loader(ctx)
-	c.metrics.recordLoadLatencySeconds(ctx, time.Since(start).Seconds())
+	elapsed := c.clock.Now().Sub(start)
+	c.metrics.recordLoadLatencySeconds(ctx, elapsed.Seconds())
 	return val, err
 }
 
@@ -50,8 +50,9 @@ func (c *Cache[T]) runLoadMissing(
 	loadMissing func(ctx context.Context, missing []string) (map[string]*T, error),
 	missing []string,
 ) (map[string]*T, error) {
-	start := time.Now()
+	start := c.clock.Now()
 	loaded, err := loadMissing(ctx, missing)
-	c.metrics.recordLoadLatencySeconds(ctx, time.Since(start).Seconds())
+	elapsed := c.clock.Now().Sub(start)
+	c.metrics.recordLoadLatencySeconds(ctx, elapsed.Seconds())
 	return loaded, err
 }

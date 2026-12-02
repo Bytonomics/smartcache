@@ -143,8 +143,8 @@ type delFailingEvictAliasStore struct {
 }
 
 // AliasGroup returns an AliasOps whose EvictByAlias always fails.
-func (s delFailingEvictAliasStore) AliasGroup(ns string, mode smartcache.AliasMode) smartcache.AliasOps {
-	return delFailingEvictAliasOps{AliasOps: s.AliasCacheStore.AliasGroup(ns, mode)}
+func (s delFailingEvictAliasStore) AliasGroup(namespace string, mode smartcache.AliasMode) smartcache.AliasOps {
+	return delFailingEvictAliasOps{AliasOps: s.AliasCacheStore.AliasGroup(namespace, mode)}
 }
 
 // delFailingEvictAliasOps embeds AliasOps and overrides EvictByAlias to fail.
@@ -201,10 +201,10 @@ func delNegativeAliasCache(t *testing.T, mode smartcache.AliasMode) *smartcache.
 	return c
 }
 
-// TestDeleteByKey_PlainCache verifies the deleter-first contract of DeleteByKey on a plain cache: the
+// TestS6_DeleteByKey_PlainCache verifies the deleter-first contract of DeleteByKey on a plain cache: the
 // deleter runs before any eviction, its error is returned unchanged with nothing evicted, and a failed
 // eviction after a successful delete is reported as DeletedNotEvicted with a nil error.
-func TestDeleteByKey_PlainCache(t *testing.T) {
+func TestS6_DeleteByKey_PlainCache(t *testing.T) {
 	errBoom := errors.New("forced deleter failure")
 	tests := []struct {
 		name        string
@@ -294,9 +294,9 @@ func TestDeleteByKey_RemovesNegativeMarker(t *testing.T) {
 	})
 }
 
-// TestDelete_AliasGroup verifies that Delete derives the key from CacheUniqueKey, runs the
+// TestR15_Delete_AliasGroup verifies that Delete derives the key from CacheUniqueKey, runs the
 // deleter only after the key is derived, and cascades to the record's aliases.
-func TestDelete_AliasGroup(t *testing.T) {
+func TestR15_Delete_AliasGroup(t *testing.T) {
 	errBoom := errors.New("forced deleter failure")
 	tests := []struct {
 		name        string
@@ -343,9 +343,9 @@ func TestDelete_AliasGroup(t *testing.T) {
 	}
 }
 
-// TestDelete_NotUniqueKeyed_RunsNoDeleter verifies that a type without CacheUniqueKey is rejected
+// TestR15_Delete_NotUniqueKeyed_RunsNoDeleter verifies that a type without CacheUniqueKey is rejected
 // with ErrNotUniqueKeyed before the deleter runs, so a committed delete is never left unevicted.
-func TestDelete_NotUniqueKeyed_RunsNoDeleter(t *testing.T) {
+func TestR15_Delete_NotUniqueKeyed_RunsNoDeleter(t *testing.T) {
 	ctx := context.Background()
 	c := newEvictPrefixPlain(t, memstore.New(), "delete-value-not-keyed")
 	evictPrefixSeed(t, c, "app-1::a")
@@ -362,10 +362,10 @@ func TestDelete_NotUniqueKeyed_RunsNoDeleter(t *testing.T) {
 	delAssertHit(t, c, "app-1::a")
 }
 
-// TestDeleteManyByKey verifies that DeleteManyByKey evicts exactly the keys its deleter returns, that a
+// TestS6_DeleteManyByKey verifies that DeleteManyByKey evicts exactly the keys its deleter returns, that a
 // deleter error evicts nothing even when keys came back, and that a partial eviction failure still
 // evicts the other keys and reports DeletedNotEvicted with a nil error.
-func TestDeleteManyByKey(t *testing.T) {
+func TestS6_DeleteManyByKey(t *testing.T) {
 	errBoom := errors.New("forced deleter failure")
 	tests := []struct {
 		name        string
@@ -455,10 +455,10 @@ func TestDeleteManyByKey(t *testing.T) {
 	}
 }
 
-// TestDeleteByKeyPrefix_PlainCache verifies that DeleteByKeyPrefix runs the deleter, removes only the
+// TestS9_DeleteByKeyPrefix_PlainCache verifies that DeleteByKeyPrefix runs the deleter, removes only the
 // matching keys, returns the count, and reports DeletedNotEvicted with the partial count on a failed
 // prefix eviction.
-func TestDeleteByKeyPrefix_PlainCache(t *testing.T) {
+func TestS9_DeleteByKeyPrefix_PlainCache(t *testing.T) {
 	errBoom := errors.New("forced deleter failure")
 	errPrefix := errors.New("forced prefix eviction failure")
 	seeds := []string{"app-1::a", "app-1::b", "app-2::a"}
@@ -677,9 +677,9 @@ func TestDeleteByKeyPrefix_AliasGroup_UnsupportedAliasOps_StillDeletes(t *testin
 	delAssertAliasHit(t, c, "a1@x.com")
 }
 
-// TestDelete_NilDeleter_ReturnsErrNilCallback verifies that every key-taking Delete method rejects a nil
+// TestR4_Delete_NilDeleter_ReturnsErrNilCallback verifies that every key-taking Delete method rejects a nil
 // deleter with ErrNilCallback and evicts nothing.
-func TestDelete_NilDeleter_ReturnsErrNilCallback(t *testing.T) {
+func TestR4_Delete_NilDeleter_ReturnsErrNilCallback(t *testing.T) {
 	tests := []struct {
 		name string
 		run  func(ctx context.Context, c *smartcache.Cache[sample]) (smartcache.Outcome, error)
@@ -787,10 +787,10 @@ func TestDeleteByAlias_AliasGroup(t *testing.T) {
 	}
 }
 
-// TestDeleteByAlias_PlainCache_RejectsBeforeDeleting verifies that a cache without alias groups returns
+// TestR4_DeleteByAlias_PlainCache_RejectsBeforeDeleting verifies that a cache without alias groups returns
 // ErrNotAliasGroup before the deleter runs. A nil deleter is reported first, as ErrNilCallback, because the nil
 // callback is checked before every other argument error.
-func TestDeleteByAlias_PlainCache_RejectsBeforeDeleting(t *testing.T) {
+func TestR4_DeleteByAlias_PlainCache_RejectsBeforeDeleting(t *testing.T) {
 	tests := []struct {
 		name       string
 		nilDeleter bool

@@ -8,13 +8,17 @@ import (
 
 // GetByAlias reads a value by one of its alias keys (read-through: on a miss it runs loader, reads
 // the value's CacheUniqueKey, and rebuilds the group). Only valid on an alias-group cache. A nil loader returns an
-// error matching ErrNilCallback before any work, and never matches ErrCacheFailed.
+// error matching ErrNilCallback before any work, and never matches ErrCacheFailed. An empty alias field or value
+// returns ErrEmptyAlias before any work.
 func (c *Cache[T]) GetByAlias(ctx context.Context, alias AliasRef, loader Loader[T]) (*T, Outcome, error) {
 	if loader == nil {
 		return nil, Loaded, c.resolve(nilCallbackError("GetByAlias", "loader"), nil)
 	}
 	if !c.isAliasGroup {
 		return nil, Hit, c.resolve(ErrNotAliasGroup, nil)
+	}
+	if err := alias.Validate(); err != nil {
+		return nil, Loaded, c.resolve(err, nil)
 	}
 	// A read or decode failure is a cache failure. The loader still runs, and the failure is reported at the end.
 	raw, found, readErr := c.readAliasRaw(ctx, alias)
@@ -41,7 +45,7 @@ func (c *Cache[T]) GetByAlias(ctx context.Context, alias AliasRef, loader Loader
 		val, lerr := c.runLoader(ctx, loader)
 		switch {
 		case errors.Is(lerr, ErrNotFound):
-			// The callback's own not-found error is returned, so the caller gets the database answer unchanged.
+			// The callback's own not-found error is returned, so the caller gets the source-of-truth answer unchanged.
 			return nil, lerr
 		case lerr != nil:
 			c.metrics.recordLoadError(ctx)
@@ -95,7 +99,7 @@ func (c *Cache[T]) GetByAlias(ctx context.Context, alias AliasRef, loader Loader
 	return out.val, LoadedNotCached, c.resolve(nil, cacheErr)
 }
 
-// PutAliased runs writer against your database first, then caches writer's value under primaryKey and
+// PutAliased runs writer against the source of truth first, then caches writer's value under primaryKey and
 // registers alias (one-alias-per-field: re-registering a field replaces its old value). Only valid on
 // an alias-group cache. A nil writer returns an error matching ErrNilCallback before any work, and never matches
 // ErrCacheFailed.
@@ -106,9 +110,13 @@ func (c *Cache[T]) PutAliased(ctx context.Context, primaryKey string, alias Alia
 	if !c.isAliasGroup {
 		return nil, Written, c.resolve(ErrNotAliasGroup, nil)
 	}
-	val, dbErr := c.runWriter(ctx, writer)
-	if dbErr != nil {
-		return nil, Written, c.resolve(dbErr, nil)
+	// The alias is checked before the writer runs, so a rejected call never changes the source of truth.
+	if err := alias.Validate(); err != nil {
+		return nil, Written, c.resolve(err, nil)
+	}
+	val, callbackErr := c.runWriter(ctx, writer)
+	if callbackErr != nil {
+		return nil, Written, c.resolve(callbackErr, nil)
 	}
 	if val == nil {
 		return nil, Written, c.resolve(ErrNilValue, nil)
@@ -127,10 +135,13 @@ func (c *Cache[T]) PutAliased(ctx context.Context, primaryKey string, alias Alia
 }
 
 // SetAliased caches a value you already hold under primaryKey and registers alias, with no
-// writer. Only valid on an alias-group cache.
+// writer. Only valid on an alias-group cache. An empty alias field or value returns ErrEmptyAlias before any work.
 func (c *Cache[T]) SetAliased(ctx context.Context, primaryKey string, alias AliasRef, val *T) error {
 	if !c.isAliasGroup {
 		return c.resolve(ErrNotAliasGroup, nil)
+	}
+	if err := alias.Validate(); err != nil {
+		return c.resolve(err, nil)
 	}
 	if val == nil {
 		return c.resolve(ErrNilValue, nil)
@@ -142,10 +153,14 @@ func (c *Cache[T]) SetAliased(ctx context.Context, primaryKey string, alias Alia
 	return c.resolve(nil, err)
 }
 
-// EvictByAlias deletes the whole group reachable through alias. Only valid on an alias-group cache.
+// EvictByAlias deletes the whole group reachable through alias. Only valid on an alias-group cache. An empty alias
+// field or value returns ErrEmptyAlias before any work.
 func (c *Cache[T]) EvictByAlias(ctx context.Context, alias AliasRef) error {
 	if !c.isAliasGroup {
 		return c.resolve(ErrNotAliasGroup, nil)
+	}
+	if err := alias.Validate(); err != nil {
+		return c.resolve(err, nil)
 	}
 	c.metrics.recordEvict(ctx, 1)
 	return c.resolve(nil, c.evictAliasRaw(ctx, alias))
