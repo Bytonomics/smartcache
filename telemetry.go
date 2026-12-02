@@ -28,6 +28,8 @@ type OTLPConfig struct {
 	Insecure *bool
 	// ServiceName becomes the resource service.name attribute. Default "smartcache".
 	ServiceName *string
+	// Headers are sent as gRPC metadata with every export, for example an API key. A nil or empty map sends none. Default none.
+	Headers map[string]string
 }
 
 // resolvedOTLP is OTLPConfig with all defaults applied.
@@ -37,6 +39,7 @@ type resolvedOTLP struct {
 	timeout       time.Duration
 	insecure      bool
 	serviceName   string
+	headers       map[string]string
 }
 
 // resolveOTLP validates cfg and fills defaults. It returns an error when URL is nil.
@@ -63,6 +66,16 @@ func resolveOTLP(cfg OTLPConfig) (*resolvedOTLP, error) {
 	if cfg.ServiceName != nil {
 		r.serviceName = *cfg.ServiceName
 	}
+	// Copy the headers so later changes to the caller's map do not reach the exporter.
+	if len(cfg.Headers) > 0 {
+		r.headers = make(map[string]string, len(cfg.Headers))
+	}
+	for key, value := range cfg.Headers {
+		if key == "" {
+			return nil, errors.New("smartcache: WithOTLP header key must not be empty")
+		}
+		r.headers[key] = value
+	}
 	return r, nil
 }
 
@@ -77,6 +90,9 @@ func newMeterProvider(ctx context.Context, r *resolvedOTLP) (*sdkmetric.MeterPro
 	}
 	if r.insecure {
 		opts = append(opts, otlpmetricgrpc.WithInsecure())
+	}
+	if len(r.headers) > 0 {
+		opts = append(opts, otlpmetricgrpc.WithHeaders(r.headers))
 	}
 	exp, err := otlpmetricgrpc.New(ctx, opts...)
 	if err != nil {

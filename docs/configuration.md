@@ -43,8 +43,8 @@ It does nothing when `WithOTLP` was not set.
 ## OTLPConfig
 
 `OTLPConfig` is the argument to `WithOTLP`.
-Every field is a pointer.
-A nil field uses the default shown.
+Every field except `Headers` is a pointer.
+A nil pointer field uses the default shown.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -53,6 +53,7 @@ A nil field uses the default shown.
 | `Timeout` | `*time.Duration` | 10s | Time limit for one export. |
 | `Insecure` | `*bool` | false | Uses plaintext gRPC when true. |
 | `ServiceName` | `*string` | `"smartcache"` | Value of the `service.name` resource attribute. |
+| `Headers` | `map[string]string` | none | Sent as gRPC metadata with every export, such as an API key. A nil or empty map sends none. The map is copied, so later changes do not reach the exporter. An empty key makes `WithOTLP` fail. |
 
 The instrumentation scope name is `github.com/Bytonomics/smartcache`.
 
@@ -153,6 +154,7 @@ func main() {
 |---|---|
 | `ErrNilStore` | The store argument is nil. |
 | `smartcache: WithOTLP requires a non-nil URL` | `OTLPConfig.URL` is nil. This error has no sentinel value. |
+| `smartcache: WithOTLP header key must not be empty` | A key in `OTLPConfig.Headers` is empty. This error has no sentinel value. |
 | `smartcache: otlp metric exporter: ...` | The OTLP exporter could not be created. It wraps the cause. |
 
 ## Errors from Register

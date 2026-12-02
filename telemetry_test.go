@@ -3,13 +3,38 @@ package smartcache_test
 import (
 	"context"
 	"errors"
+	"net"
 	"sync"
 	"testing"
 	"time"
 
+	colmetricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
+
 	"github.com/Bytonomics/smartcache"
 	"github.com/Bytonomics/smartcache/memstore"
 )
+
+// headerCollector is a minimal OTLP metrics collector. It reports the incoming
+// gRPC metadata of each export on headers without blocking the export.
+type headerCollector struct {
+	colmetricspb.UnimplementedMetricsServiceServer
+	headers chan metadata.MD
+}
+
+// Export records the metadata of the export and acknowledges it.
+func (c *headerCollector) Export(ctx context.Context, _ *colmetricspb.ExportMetricsServiceRequest) (*colmetricspb.ExportMetricsServiceResponse, error) {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return nil, errors.New("collector: export carried no incoming metadata")
+	}
+	select {
+	case c.headers <- md:
+	default:
+	}
+	return &colmetricspb.ExportMetricsServiceResponse{}, nil
+}
 
 // TestMetrics_Get_HitAndLoaded verifies a cold miss increments "loaded" (plus
 // one load_latency sample) and a subsequent hit increments "hit", with no
@@ -223,6 +248,62 @@ func TestWithOTLP_RealExporter_Constructs(t *testing.T) {
 		// there is no collector listening at this address).
 	case <-time.After(2 * time.Second):
 		t.Fatal("Shutdown did not return within 2s")
+	}
+}
+
+// TestWithOTLP_Headers_SentAsMetadata verifies that configured headers reach an
+// OTLP collector as gRPC metadata on the export that Shutdown flushes.
+func TestWithOTLP_Headers_SentAsMetadata(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen failed: %v", err)
+	}
+	collector := &headerCollector{headers: make(chan metadata.MD, 1)}
+	srv := grpc.NewServer()
+	colmetricspb.RegisterMetricsServiceServer(srv, collector)
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(lis) }()
+	// Serve returns nil once Stop is called, so any value here is a real failure.
+	t.Cleanup(func() {
+		srv.Stop()
+		if err := <-serveErr; err != nil {
+			t.Errorf("collector Serve failed: %v", err)
+		}
+	})
+
+	url := lis.Addr().String()
+	insecure := true
+	mgr, err := smartcache.NewManager(memstore.New(), smartcache.WithOTLP(smartcache.OTLPConfig{
+		URL:      &url,
+		Insecure: &insecure,
+		Headers:  map[string]string{"X-Api-Key": "secret"},
+	}))
+	if err != nil {
+		t.Fatalf("NewManager with WithOTLP failed: %v", err)
+	}
+	c, err := smartcache.Register[sample](mgr, "m-headers", &smartcache.EntityOptions{TTL: ptr(time.Minute)})
+	if err != nil {
+		t.Fatalf("Register failed: %v", err)
+	}
+	loader := func(ctx context.Context) (*sample, error) { return &sample{N: 1}, nil }
+	if _, _, err := c.GetByKey(context.Background(), "k", loader); err != nil {
+		t.Fatalf("Get failed: %v", err)
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := mgr.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown failed: %v", err)
+	}
+
+	select {
+	case md := <-collector.headers:
+		got := md.Get("x-api-key")
+		if len(got) != 1 || got[0] != "secret" {
+			t.Errorf("x-api-key metadata: got %v, want [secret]", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("collector received no export within 5s")
 	}
 }
 
