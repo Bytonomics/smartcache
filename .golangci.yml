@@ -115,5 +115,8 @@ formatters:
       - third_party
 
 run:
+  # Lets several golangci-lint processes run at once. Without it a second run fails with
+  # "Parallel golangci-lint is running" (https://github.com/golangci/golangci-lint/issues/869).
+  allow-parallel-runners: true
   timeout: 5m
   tests: true
